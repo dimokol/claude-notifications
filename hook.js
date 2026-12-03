@@ -37,6 +37,7 @@ const { schemeForBinaryName, classifyBuild } = require('./lib/code-build');
 const { classifyHookInput, extractQuestionText } = require('./lib/hook-input');
 const { readTerminalNamesCache, lookupCustomName } = require('./lib/terminal-names');
 const { isExecutable, normalizeEditorHost, readEditorHost, safeCliName } = require('./lib/mac-code-cli');
+const { foreignHostApp } = require('./lib/mac-host-app');
 const { shouldSkipForHost } = require('./lib/host-optout');
 const { classifyStop } = require('./lib/stop-classifier');
 const { readTurnEntries } = require('./lib/transcript-turn');
@@ -550,6 +551,16 @@ function findClaudePid(chain, configDir) {
     const tnBinary = findMacBinary('terminal-notifier');
     if (tnBinary) {
       try {
+      // A session hosted by another app (iTerm, Terminal, a JetBrains IDE)
+      // gets a click that raises that app. No click marker: the extension
+      // would cwd/name-match one of ITS terminals in the same project and
+      // switch to it for a session that doesn't live there.
+      const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+      const hostApp = foreignHostApp(chain, findClaudePid(chain, configDir));
+      let executeCmd;
+      if (hostApp) {
+        executeCmd = `/usr/bin/open -a ${shEsc(hostApp)}`;
+      } else {
       // On click: write a JSON click-marker carrying THIS session's
       // pids/sessionId/event so the extension focuses the right terminal
       // even if a sibling session's hook has since overwritten the shared
@@ -565,9 +576,11 @@ function findClaudePid(chain, configDir) {
       // sibling session via the shared signal-file fallback.
       const clickedTmpPath = `${clickedPath}.tmp.${process.pid}.${Date.now()}`;
       const writeClickMarker = `/usr/bin/printf '%s' ${shEsc(clickPayload)} > ${shEsc(clickedTmpPath)} && /bin/mv -f ${shEsc(clickedTmpPath)} ${shEsc(clickedPath)}`;
-      const executeCmd = codeCli
+      executeCmd = codeCli
         ? `${writeClickMarker} && ${shEsc(codeCli)} ${shEsc(workspaceRoot)}`
         : writeClickMarker;
+      }
+      try { process.stderr.write(`claude-notifications: banner click → ${hostApp || 'editor workspace'}\n`); } catch (_) {}
       const notifierArgs = [
         '-title', eventInfo.title,
         '-message', eventInfo.message,

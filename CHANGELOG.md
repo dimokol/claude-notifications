@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- **macOS: banner clicks return you to the app the session runs in.** The hooks fire for every Claude Code session, not only the ones in VS Code, but clicking a banner always opened the VS Code workspace. A session in iTerm, Terminal, IntelliJ, Rider or any other app now brings that app forward instead. Sessions in VS Code and other VS Code-family editors keep focusing their terminal, and sessions whose host can't be identified (tmux, SSH) behave as before.
+
 ## [3.9.1] - 2026-11-26
 
 ### Fixed
