@@ -1097,6 +1097,48 @@ var require_mac_code_cli = __commonJS({
   }
 });
 
+// lib/mac-host-app.js
+var require_mac_host_app = __commonJS({
+  "lib/mac-host-app.js"(exports2, module2) {
+    "use strict";
+    var fs2 = require("fs");
+    var path2 = require("path");
+    function appBundleFromExecPath(execPath) {
+      if (typeof execPath !== "string") return "";
+      const m = execPath.match(/^(\/.*?\.app)\//);
+      return m ? m[1] : "";
+    }
+    function findHostAppBundle(chain, claudePid) {
+      const list = Array.isArray(chain) ? chain : [];
+      const claudeIndex = claudePid ? list.findIndex((n) => n && n.pid === claudePid) : -1;
+      for (const node of list.slice(claudeIndex + 1)) {
+        const bundle = appBundleFromExecPath(node && node.name);
+        if (bundle) return bundle;
+      }
+      return "";
+    }
+    function isCodeFamilyBundle(bundle, fsLike = fs2) {
+      if (!bundle) return false;
+      try {
+        return fsLike.statSync(path2.join(bundle, "Contents", "Resources", "app", "bin")).isDirectory();
+      } catch (_) {
+        return false;
+      }
+    }
+    function foreignHostApp2(chain, claudePid, fsLike = fs2) {
+      const bundle = findHostAppBundle(chain, claudePid);
+      if (!bundle || isCodeFamilyBundle(bundle, fsLike)) return "";
+      return bundle;
+    }
+    module2.exports = {
+      appBundleFromExecPath,
+      findHostAppBundle,
+      isCodeFamilyBundle,
+      foreignHostApp: foreignHostApp2
+    };
+  }
+});
+
 // lib/host-optout.js
 var require_host_optout = __commonJS({
   "lib/host-optout.js"(exports2, module2) {
@@ -1394,6 +1436,7 @@ var { schemeForBinaryName, classifyBuild } = require_code_build();
 var { classifyHookInput, extractQuestionText } = require_hook_input();
 var { readTerminalNamesCache, lookupCustomName } = require_terminal_names();
 var { isExecutable, normalizeEditorHost, readEditorHost, safeCliName } = require_mac_code_cli();
+var { foreignHostApp } = require_mac_host_app();
 var { shouldSkipForHost } = require_host_optout();
 var { classifyStop } = require_stop_classifier();
 var { readTurnEntries } = require_transcript_turn();
@@ -1774,19 +1817,31 @@ try {} finally { Remove-Item -LiteralPath '${tmpSoundScript.replace(/'/g, "''")}
     const tnBinary = findMacBinary("terminal-notifier");
     if (tnBinary) {
       try {
-        const clickPayload = buildClickMarkerPayload({
-          sessionId,
-          pids,
-          shellPid,
-          workspaceRoot,
-          projectDir,
-          event: hookEvent,
-          project: projectName,
-          aiTitle
-        });
-        const clickedTmpPath = `${clickedPath}.tmp.${process.pid}.${Date.now()}`;
-        const writeClickMarker = `/usr/bin/printf '%s' ${shEsc(clickPayload)} > ${shEsc(clickedTmpPath)} && /bin/mv -f ${shEsc(clickedTmpPath)} ${shEsc(clickedPath)}`;
-        const executeCmd = codeCli ? `${writeClickMarker} && ${shEsc(codeCli)} ${shEsc(workspaceRoot)}` : writeClickMarker;
+        const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+        const hostApp = foreignHostApp(chain, findClaudePid(chain, configDir));
+        let executeCmd;
+        if (hostApp) {
+          executeCmd = `/usr/bin/open -a ${shEsc(hostApp)}`;
+        } else {
+          const clickPayload = buildClickMarkerPayload({
+            sessionId,
+            pids,
+            shellPid,
+            workspaceRoot,
+            projectDir,
+            event: hookEvent,
+            project: projectName,
+            aiTitle
+          });
+          const clickedTmpPath = `${clickedPath}.tmp.${process.pid}.${Date.now()}`;
+          const writeClickMarker = `/usr/bin/printf '%s' ${shEsc(clickPayload)} > ${shEsc(clickedTmpPath)} && /bin/mv -f ${shEsc(clickedTmpPath)} ${shEsc(clickedPath)}`;
+          executeCmd = codeCli ? `${writeClickMarker} && ${shEsc(codeCli)} ${shEsc(workspaceRoot)}` : writeClickMarker;
+        }
+        try {
+          process.stderr.write(`claude-notifications: banner click \u2192 ${hostApp || "editor workspace"}
+`);
+        } catch (_) {
+        }
         const notifierArgs = [
           "-title",
           eventInfo.title,

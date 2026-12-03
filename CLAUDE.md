@@ -36,6 +36,7 @@ repo root
 │   ├── signals.js            # Signal-file parsing + atomic claim marker (`O_EXCL`, sessionId:stageId tags).
 │   ├── state-paths.js        # ~/.claude/focus-state/<sha1(workspace).slice(0,12)>/ path derivation (lazy root for test sandboxing).
 │   ├── mac-code-cli.js       # Resolve the current macOS editor's CLI and persist per-workspace host metadata for banner clicks.
+│   ├── mac-host-app.js       # Which .app hosts the session (from the PID chain); non-editor hosts get an `open -a` banner click instead of the workspace.
 │   ├── hook-input.js         # Pure hook-stdin classification: notification_type semantics + AskUserQuestion question extraction.
 │   ├── terminal-names.js     # User-renamed-tab detection + pid→name cache (extension writes, hook.js reads for banner labels).
 │   ├── stage-dedup.js        # Stage-ID state machine (shouldNotify, advanceOnPrompt, markResolved).
@@ -238,6 +239,8 @@ Always run through this before `vsce publish` (or `vsce package` for a manual VS
 
 - **Silent write failures.** `lib/stage-dedup.js#writeSessions` swallows errors. If `~/.claude/focus-state/` becomes unwritable, dedup silently degrades to "always notify". An optional `console.error` to stderr from hook.js (where it lands in Claude's hook log) would surface this. Not critical.
 - **`node` must be on Claude Code's PATH for hooks to run.** Hook commands are `node "<wrapper>"`; a machine where `claude` is a native binary and Node.js isn't installed (or isn't on the PATH Claude inherits) gets zero notifications with no in-product error. Claude Code's hook log shows the spawn failure. No fix planned — pinning an absolute node path breaks on version-manager updates.
+- **Non-editor hosts get app-level click-to-focus only (macOS).** `lib/mac-host-app.js` raises the hosting app (`open -a`), not the session's window or tab. Several projects in one JetBrains process (all Rider windows share one pid) land on the last-front window. Untested candidate: `open -a <JetBrains bundle> <projectDir>` for bundles with `Contents/product-info.json`.
+- **Windows clicks always open VS Code.** The toast launches `vscode://dimokol.claude-notifications/click?...`, so sessions in Windows Terminal or Rider land in VS Code. Custom toast schemes are dropped for our AUMID (see `hook.js` comments), so a fix needs a different click route.
 - **Linux has no click-to-focus.** `notify-send` banners carry no action; clicking does nothing. Sound + banner only.
 - **Remote/WSL/SSH is untested.** The extension likely runs on the remote host (no `extensionKind` declared); in-window toasts should work, OS banners/sounds run on the remote side and may be silent on headless hosts. WSLg setups reportedly show notify-send banners.
 - **No automated UI tests.** `extension.js` is exercised manually. The `vscode-test` harness is heavy and the manual checklist has been good enough so far.
