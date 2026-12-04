@@ -288,3 +288,73 @@ test('done endings: background work and a pending peer still win', () => {
   assert.equal(classifyStop(stop('Nothing else is open.', { background_tasks: [{ description: 'x' }] }), []).state, 'waiting');
   assert.equal(classifyStop(stop('Nothing else is open.'), [human(), post({ room: 'r', from: 'me', to: 'p', message: 'hi' })]).state, 'waiting');
 });
+
+// A false close mark (2026-12-04): a peer's tab sweep woke a session whose
+// five buy questions were still unanswered. Its reply ended with the close
+// phrase inside a conditional, the questions sat in the previous turn's
+// message, and the last 600 characters had no "?", so the tab showed done.
+const sweepReply = [
+  'I told the Tsabuka lead to KEEP this tab, because the five buy questions for the So Stylized packs are still waiting on your answers. Nothing is running, and the study and the contact sheet are saved.',
+  '',
+  'I also posted the summary to `Look` in room pc-desk, now that the agent-chat hub responds again. The post went through, but the delivery list came back empty, so `Look` may not be in that room yet and I can\'t confirm it arrived.',
+  '',
+  'The main question is whether to buy the Unity version of So Stylized\'s whole environment library at €38.83 before the deal ends on 19 Dec at 06:59 Greek time. I recommend yes. The other four questions are at the end of my previous message.',
+  '',
+  'Once you\'ve answered, this tab is safe to close. Reply ok and I\'ll close this session.',
+].join('\n');
+const said = (text) => ({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+const earlierQuestions = 'Study saved.\n\n**Questions for you:**\n\n1. Buy the Unity mega pack at €38.83 before 19 Dec? **Recommended: yes.**\n2. Also buy his Unreal sky and weather pack (€32.36)? **Recommended: no.**\n\nI\'ve committed nothing.';
+
+test('close phrase after a conditional sentence is needs-you (the 2026-12-04 sweep reply)', () => {
+  const r = classifyStop(stop(sweepReply), [human(), said(earlierQuestions), peerWake(), said(sweepReply)]);
+  assert.equal(r.state, 'needs-you');
+  assert.equal(r.reason, 'stop');
+});
+
+test('close phrase in a conditional is needs-you even with no earlier questions', () => {
+  for (const msg of [
+    `Once you've answered, this tab is safe to close. ${CLOSE_PHRASE}.`,
+    `After you merge #12, ${CLOSE_PHRASE.toLowerCase()}.`,
+    `As soon as the build is green, it's all done. ${CLOSE_PHRASE}.`,
+    `If that looks right, ${CLOSE_PHRASE.toLowerCase()}.`,
+    `When you've picked one, ${CLOSE_PHRASE.toLowerCase()}.`,
+  ]) {
+    assert.equal(classifyStop(stop(msg), []).state, 'needs-you', msg);
+  }
+});
+
+test('an ask anywhere in the message blocks the close phrase, not only in the tail', () => {
+  const msg = 'Two things for you.\n\n1. Should I merge #12 now? **Recommended: yes.**\n\n'
+    + 'Cleanup notes, all done.\n'.repeat(40) + `\n${CLOSE_PHRASE}.`;
+  assert.equal(classifyStop(stop(msg), []).state, 'needs-you');
+});
+
+test('unanswered questions from an earlier stop in the same turn block the close phrase', () => {
+  const r = classifyStop(stop(`All saved. ${CLOSE_PHRASE}.`), [human(), said(earlierQuestions), peerWake(), said(`All saved. ${CLOSE_PHRASE}.`)]);
+  assert.equal(r.state, 'needs-you');
+  assert.match(r.detail, /Recommended: no/);
+});
+
+test('questions he already answered (a human prompt since) do not block the close phrase', () => {
+  const r = classifyStop(stop(`Bought and logged. ${CLOSE_PHRASE}.`), [human('yes to all'), said(`Bought and logged. ${CLOSE_PHRASE}.`)]);
+  assert.equal(r.state, 'done');
+});
+
+test('mid-turn narration before tool calls is not an earlier stop', () => {
+  const r = classifyStop(stop(`Fixed. ${CLOSE_PHRASE}.`), [human(), said('Why did the test fail? Checking the cache.'), said(`Fixed. ${CLOSE_PHRASE}.`)]);
+  assert.equal(r.state, 'done');
+});
+
+test('earlier unanswered questions also block a done phrase', () => {
+  const r = classifyStop(stop('Nothing else is open.'), [human(), said(earlierQuestions), peerWake(), said('Nothing else is open.')]);
+  assert.equal(r.state, 'needs-you');
+});
+
+test('a plain closing status with the close phrase is still done', () => {
+  for (const msg of [
+    `Merged #12 and removed the worktree. No open loops. ${CLOSE_PHRASE}.`,
+    `**Done:** the fix is merged.\n**Cleaned up:** the temp server.\n\n${CLOSE_PHRASE}.`,
+  ]) {
+    assert.equal(classifyStop(stop(msg), [human(), said(msg)]).state, 'done', msg);
+  }
+});
