@@ -1,8 +1,8 @@
 # CLAUDE.md — Project guide for AI agents
 
 > Project: **Claude Notifications** — VS Code extension (publisher `dimokol`, id `dimokol.claude-notifications`).
-> Repo name on disk: `claude-terminal-focus` (legacy directory name; do not rename, the publisher id is what users see).
-> Current version: **3.7.0**.
+> Repo folder on disk: `claude-notifications` (renamed from `claude-terminal-focus` on 2026-12-06).
+> Current version: **3.10.0**.
 > User: solo maintainer, dev machine is macOS, target users are Claude Code users on macOS / Windows / Linux.
 
 This file is the entry point for any Claude / AI coding agent working in this repo. Read it before touching code or doing release work.

@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [3.10.0] - 2026-12-06
 
 ### Added
 - **Windows: clicking a notification opens the session's Claude panel in the VS Code extension.** For a session running in the Claude Code VS Code extension (not a terminal), the click now opens that session's Claude panel via `claude-vscode.primaryEditor.open`. If the command is unavailable, it falls back to focusing the terminal as before.
