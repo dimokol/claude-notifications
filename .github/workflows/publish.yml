@@ -1,0 +1,84 @@
+# Verifies every PR, and publishes to the VS Code Marketplace when a push to
+# main carries a package.json version the Marketplace doesn't have yet.
+# Ordinary merges ship nothing: a release is a deliberate version bump.
+#
+# Publishing uses Marketplace Trusted Publishing (OIDC). The publisher's
+# Trusted Publishing policy must name owner `dimokol`, repo
+# `claude-notifications` and workflow `publish.yml`. No PAT: global Azure
+# DevOps PATs were retired on 2026-12-01.
+name: Publish
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify-and-publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # tag + GitHub release
+      id-token: write   # Marketplace trusted publishing
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm ci
+
+      - run: npm test
+
+      - name: Build and check dist/ is committed up to date
+        run: |
+          npm run build
+          git diff --exit-code -- dist/ || { echo "::error::dist/ is stale. Run npm run build and commit dist/."; exit 1; }
+
+      - name: Package
+        id: pkg
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          FILE="claude-notifications-$VERSION.vsix"
+          npx --yes @vscode/vsce@4 package -o "$FILE"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Is this version new on the Marketplace?
+        id: check
+        if: github.event_name != 'pull_request'
+        env:
+          VERSION: ${{ steps.pkg.outputs.version }}
+        run: |
+          LIVE=$(npx --yes @vscode/vsce@4 show dimokol.claude-notifications --json \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).versions.map(v=>v.version).join(" ")))')
+          if [[ " $LIVE " == *" $VERSION "* ]]; then
+            echo "Marketplace already has $VERSION, nothing to publish."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Publishing $VERSION (Marketplace has: $LIVE)"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to the Marketplace
+        if: steps.check.outputs.publish == 'true'
+        run: npx --yes @vscode/vsce@4 publish --oidc --packagePath "${{ steps.pkg.outputs.file }}"
+
+      - name: GitHub release
+        if: steps.check.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+          FILE: ${{ steps.pkg.outputs.file }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists."
+            exit 0
+          fi
+          awk -v h="## [$VERSION]" 'index($0,h)==1{f=1;next} /^## \[/{if(f)exit} f' CHANGELOG.md > notes.md
+          gh release create "v$VERSION" "$FILE" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file notes.md
