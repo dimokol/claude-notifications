@@ -1097,6 +1097,48 @@ var require_mac_code_cli = __commonJS({
   }
 });
 
+// lib/mac-host-app.js
+var require_mac_host_app = __commonJS({
+  "lib/mac-host-app.js"(exports2, module2) {
+    "use strict";
+    var fs2 = require("fs");
+    var path2 = require("path");
+    function appBundleFromExecPath(execPath) {
+      if (typeof execPath !== "string") return "";
+      const m = execPath.match(/^(\/.*?\.app)\//);
+      return m ? m[1] : "";
+    }
+    function findHostAppBundle(chain, claudePid) {
+      const list = Array.isArray(chain) ? chain : [];
+      const claudeIndex = claudePid ? list.findIndex((n) => n && n.pid === claudePid) : -1;
+      for (const node of list.slice(claudeIndex + 1)) {
+        const bundle = appBundleFromExecPath(node && node.name);
+        if (bundle) return bundle;
+      }
+      return "";
+    }
+    function isCodeFamilyBundle(bundle, fsLike = fs2) {
+      if (!bundle) return false;
+      try {
+        return fsLike.statSync(path2.join(bundle, "Contents", "Resources", "app", "bin")).isDirectory();
+      } catch (_) {
+        return false;
+      }
+    }
+    function foreignHostApp2(chain, claudePid, fsLike = fs2) {
+      const bundle = findHostAppBundle(chain, claudePid);
+      if (!bundle || isCodeFamilyBundle(bundle, fsLike)) return "";
+      return bundle;
+    }
+    module2.exports = {
+      appBundleFromExecPath,
+      findHostAppBundle,
+      isCodeFamilyBundle,
+      foreignHostApp: foreignHostApp2
+    };
+  }
+});
+
 // lib/host-optout.js
 var require_host_optout = __commonJS({
   "lib/host-optout.js"(exports2, module2) {
@@ -1133,6 +1175,7 @@ var require_stop_classifier = __commonJS({
     var DONE_PHRASE = /\bnothing (else )?(is )?(left )?(open|pending)\b|\bno open loops?\b|\bsafe to close\b|\bhanded off to a (fresh|new) tab\b/;
     var NOT_YET = /\b(once|when|after|until|as soon as|if|but|except|unless|not|never|no longer)\b|n't safe/;
     var DONE_BLOCKER = /\bfor you to decide\b|\bdecide:|\bone ask\b|\bup to you\b|\bwaiting for your\b|\bstill needs? your\b|\bneeds? you\b|\byou('ll| will)? (still )?(need|have) to\b/;
+    var CONDITIONAL = /\b(once|when|after|until|unless|as soon as|if)\b/;
     var PATH_LINE = /^[`'"]?(\/|~\/|file:\/\/)\S*[`'"]?$/;
     function normalize(s) {
       return s.replace(/[‘’]/g, "'").toLowerCase();
@@ -1165,6 +1208,52 @@ var require_stop_classifier = __commonJS({
         if (QUESTION_LINE.test(line) || QUESTION_THEN_REC.test(line) || ASK_PHRASE.test(line) || ASK_HEADER.test(line) || GRILL_QUESTION.test(line) || grilled && GRILL_ANSWER.test(line)) {
           return lines[i];
         }
+      }
+      return "";
+    }
+    function conditionalClose(msg) {
+      const text = normalize(stripNoise(msg));
+      const at = text.indexOf(normalize(CLOSE_PHRASE));
+      if (at < 0) return "";
+      const line = text.slice(text.lastIndexOf("\n", at) + 1, at + CLOSE_PHRASE.length);
+      const sentences = line.split(/(?<=[.!?:;])\s+/).filter(Boolean);
+      const near = sentences.slice(-2).join(" ");
+      return CONDITIONAL.test(near.replace(normalize(CLOSE_PHRASE), "")) ? near : "";
+    }
+    function earlierStops(entries) {
+      let start = 0;
+      for (let i = entries.length - 1; i >= 0; i--) {
+        if (entryOrigin(entries[i]) === "human") {
+          start = i;
+          break;
+        }
+      }
+      const out = [];
+      let last = "";
+      for (let i = start; i < entries.length; i++) {
+        const e = entries[i];
+        const origin = entryOrigin(e);
+        if (origin && origin !== "human") {
+          if (last) out.push(last);
+          last = "";
+        } else if (e.type === "assistant" && !e.isSidechain && e.message) {
+          const content = e.message.content;
+          const blocks = Array.isArray(content) ? content.filter((b) => b && b.type === "text") : [];
+          const t = typeof content === "string" ? content : textOf(blocks);
+          if (t.trim()) last = t;
+        }
+      }
+      return out;
+    }
+    function openLoop(msg, entries) {
+      const text = stripNoise(msg);
+      const ask = askLine(text, true);
+      if (ask) return ask;
+      const cond = conditionalClose(msg);
+      if (cond) return cond;
+      for (const prev of earlierStops(entries)) {
+        const earlier = askLine(prev);
+        if (earlier) return earlier;
       }
       return "";
     }
@@ -1244,13 +1333,20 @@ var require_stop_classifier = __commonJS({
         const detail = first ? cap(first.description || first.prompt) : "";
         return { state: "waiting", reason: "background", detail };
       }
-      const peer = pendingPeer(Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : []);
+      const turn = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
+      const peer = pendingPeer(turn);
       if (peer) return { state: "waiting", reason: "peer", detail: cap(`reply from ${peer}`) };
       if (normalize(msg).includes(normalize(CLOSE_PHRASE))) {
+        const open = openLoop(msg, turn);
+        if (open) return { state: "needs-you", reason: "stop", detail: cap(open) };
         return { state: "done", reason: "close-phrase", detail: firstLine(msg) };
       }
       const finished = doneLine(msg);
-      if (finished) return { state: "done", reason: "done-phrase", detail: cap(finished) };
+      if (finished) {
+        const open = openLoop(msg, turn);
+        if (open) return { state: "needs-you", reason: "stop", detail: cap(open) };
+        return { state: "done", reason: "done-phrase", detail: cap(finished) };
+      }
       return { state: "needs-you", reason: "stop", detail: firstLine(msg) };
     }
     module2.exports = { classifyStop: classifyStop2, entryOrigin, asksUser, CLOSE_PHRASE, MAX_DETAIL };
@@ -1394,6 +1490,7 @@ var { schemeForBinaryName, classifyBuild } = require_code_build();
 var { classifyHookInput, extractQuestionText } = require_hook_input();
 var { readTerminalNamesCache, lookupCustomName } = require_terminal_names();
 var { isExecutable, normalizeEditorHost, readEditorHost, safeCliName } = require_mac_code_cli();
+var { foreignHostApp } = require_mac_host_app();
 var { shouldSkipForHost } = require_host_optout();
 var { classifyStop } = require_stop_classifier();
 var { readTurnEntries } = require_transcript_turn();
@@ -1774,19 +1871,31 @@ try {} finally { Remove-Item -LiteralPath '${tmpSoundScript.replace(/'/g, "''")}
     const tnBinary = findMacBinary("terminal-notifier");
     if (tnBinary) {
       try {
-        const clickPayload = buildClickMarkerPayload({
-          sessionId,
-          pids,
-          shellPid,
-          workspaceRoot,
-          projectDir,
-          event: hookEvent,
-          project: projectName,
-          aiTitle
-        });
-        const clickedTmpPath = `${clickedPath}.tmp.${process.pid}.${Date.now()}`;
-        const writeClickMarker = `/usr/bin/printf '%s' ${shEsc(clickPayload)} > ${shEsc(clickedTmpPath)} && /bin/mv -f ${shEsc(clickedTmpPath)} ${shEsc(clickedPath)}`;
-        const executeCmd = codeCli ? `${writeClickMarker} && ${shEsc(codeCli)} ${shEsc(workspaceRoot)}` : writeClickMarker;
+        const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+        const hostApp = foreignHostApp(chain, findClaudePid(chain, configDir));
+        let executeCmd;
+        if (hostApp) {
+          executeCmd = `/usr/bin/open -a ${shEsc(hostApp)}`;
+        } else {
+          const clickPayload = buildClickMarkerPayload({
+            sessionId,
+            pids,
+            shellPid,
+            workspaceRoot,
+            projectDir,
+            event: hookEvent,
+            project: projectName,
+            aiTitle
+          });
+          const clickedTmpPath = `${clickedPath}.tmp.${process.pid}.${Date.now()}`;
+          const writeClickMarker = `/usr/bin/printf '%s' ${shEsc(clickPayload)} > ${shEsc(clickedTmpPath)} && /bin/mv -f ${shEsc(clickedTmpPath)} ${shEsc(clickedPath)}`;
+          executeCmd = codeCli ? `${writeClickMarker} && ${shEsc(codeCli)} ${shEsc(workspaceRoot)}` : writeClickMarker;
+        }
+        try {
+          process.stderr.write(`claude-notifications: banner click \u2192 ${hostApp || "editor workspace"}
+`);
+        } catch (_) {
+        }
         const notifierArgs = [
           "-title",
           eventInfo.title,
