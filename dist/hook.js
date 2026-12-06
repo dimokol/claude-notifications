@@ -1175,6 +1175,7 @@ var require_stop_classifier = __commonJS({
     var DONE_PHRASE = /\bnothing (else )?(is )?(left )?(open|pending)\b|\bno open loops?\b|\bsafe to close\b|\bhanded off to a (fresh|new) tab\b/;
     var NOT_YET = /\b(once|when|after|until|as soon as|if|but|except|unless|not|never|no longer)\b|n't safe/;
     var DONE_BLOCKER = /\bfor you to decide\b|\bdecide:|\bone ask\b|\bup to you\b|\bwaiting for your\b|\bstill needs? your\b|\bneeds? you\b|\byou('ll| will)? (still )?(need|have) to\b/;
+    var CONDITIONAL = /\b(once|when|after|until|unless|as soon as|if)\b/;
     var PATH_LINE = /^[`'"]?(\/|~\/|file:\/\/)\S*[`'"]?$/;
     function normalize(s) {
       return s.replace(/[‘’]/g, "'").toLowerCase();
@@ -1207,6 +1208,52 @@ var require_stop_classifier = __commonJS({
         if (QUESTION_LINE.test(line) || QUESTION_THEN_REC.test(line) || ASK_PHRASE.test(line) || ASK_HEADER.test(line) || GRILL_QUESTION.test(line) || grilled && GRILL_ANSWER.test(line)) {
           return lines[i];
         }
+      }
+      return "";
+    }
+    function conditionalClose(msg) {
+      const text = normalize(stripNoise(msg));
+      const at = text.indexOf(normalize(CLOSE_PHRASE));
+      if (at < 0) return "";
+      const line = text.slice(text.lastIndexOf("\n", at) + 1, at + CLOSE_PHRASE.length);
+      const sentences = line.split(/(?<=[.!?:;])\s+/).filter(Boolean);
+      const near = sentences.slice(-2).join(" ");
+      return CONDITIONAL.test(near.replace(normalize(CLOSE_PHRASE), "")) ? near : "";
+    }
+    function earlierStops(entries) {
+      let start = 0;
+      for (let i = entries.length - 1; i >= 0; i--) {
+        if (entryOrigin(entries[i]) === "human") {
+          start = i;
+          break;
+        }
+      }
+      const out = [];
+      let last = "";
+      for (let i = start; i < entries.length; i++) {
+        const e = entries[i];
+        const origin = entryOrigin(e);
+        if (origin && origin !== "human") {
+          if (last) out.push(last);
+          last = "";
+        } else if (e.type === "assistant" && !e.isSidechain && e.message) {
+          const content = e.message.content;
+          const blocks = Array.isArray(content) ? content.filter((b) => b && b.type === "text") : [];
+          const t = typeof content === "string" ? content : textOf(blocks);
+          if (t.trim()) last = t;
+        }
+      }
+      return out;
+    }
+    function openLoop(msg, entries) {
+      const text = stripNoise(msg);
+      const ask = askLine(text, true);
+      if (ask) return ask;
+      const cond = conditionalClose(msg);
+      if (cond) return cond;
+      for (const prev of earlierStops(entries)) {
+        const earlier = askLine(prev);
+        if (earlier) return earlier;
       }
       return "";
     }
@@ -1286,13 +1333,20 @@ var require_stop_classifier = __commonJS({
         const detail = first ? cap(first.description || first.prompt) : "";
         return { state: "waiting", reason: "background", detail };
       }
-      const peer = pendingPeer(Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : []);
+      const turn = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
+      const peer = pendingPeer(turn);
       if (peer) return { state: "waiting", reason: "peer", detail: cap(`reply from ${peer}`) };
       if (normalize(msg).includes(normalize(CLOSE_PHRASE))) {
+        const open = openLoop(msg, turn);
+        if (open) return { state: "needs-you", reason: "stop", detail: cap(open) };
         return { state: "done", reason: "close-phrase", detail: firstLine(msg) };
       }
       const finished = doneLine(msg);
-      if (finished) return { state: "done", reason: "done-phrase", detail: cap(finished) };
+      if (finished) {
+        const open = openLoop(msg, turn);
+        if (open) return { state: "needs-you", reason: "stop", detail: cap(open) };
+        return { state: "done", reason: "done-phrase", detail: cap(finished) };
+      }
       return { state: "needs-you", reason: "stop", detail: firstLine(msg) };
     }
     module2.exports = { classifyStop: classifyStop2, entryOrigin, asksUser, CLOSE_PHRASE, MAX_DETAIL };
