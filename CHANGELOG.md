@@ -1,10 +1,19 @@
 # Changelog
 
-## [3.10.0] - 2026-11-25
+## [Unreleased]
 
 ### Added
 - **Windows: clicking a notification opens the session's Claude panel in the VS Code extension.** For a session running in the Claude Code VS Code extension (not a terminal), the click now opens that session's Claude panel via `claude-vscode.primaryEditor.open`. If the command is unavailable, it falls back to focusing the terminal as before.
 - **The hook records the session host in the click marker.** The host (`extension` or `terminal`) is detected from the process chain: `extension` when `claude` is spawned directly by the editor host. Older markers without `host` default to `terminal`.
+
+### Fixed
+- **macOS: banner clicks return you to the app the session runs in.** The hooks fire for every Claude Code session, not only the ones in VS Code, but clicking a banner always opened the VS Code workspace. A session in iTerm, Terminal, IntelliJ, Rider or any other app now brings that app forward instead. Sessions in VS Code and other VS Code-family editors keep focusing their terminal, and sessions whose host can't be identified (tmux, SSH) behave as before.
+- **No close mark while something is still open.** "Reply ok and I'll close this session" counted as done even when the session still had questions for you. The phrase now counts only when nothing is open: no ask anywhere in the message (not just its last 600 characters), no condition on the close ("Once you've answered, this tab is safe to close"), and no unanswered ask in an earlier reply since your last message, such as questions left before a peer's message woke the session. The other done endings follow the same check. On a replay of 121 real closing messages, 5 move from done to needs-you, each with a real open question.
+
+## [3.9.1] - 2026-11-26
+
+### Fixed
+- **Clean session names on notifications.** With `terminal.integrated.tabs.title` set to show `${progress}`, VS Code puts icons like `$(loading~spin)` or `$(alert)` into the tab name, and newer Claude Code marks a busy tab with `◐` / `◑`. Those tabs were mistaken for user-renamed ones, so a banner could read "$(loading~spin) ◐ Tire v2 load sensitivity". Busy Claude tabs now fall back to the AI session title, and a tab you renamed yourself shows without the status icon or Terminal Resume's `💤` parked prefix.
 
 ## [3.9.0] - 2026-11-19
 
