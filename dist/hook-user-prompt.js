@@ -276,8 +276,9 @@ var require_attention_state = __commonJS({
     var path2 = require("path");
     var SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
     var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
+    var STICKY = ["openAsk", "mail"];
     var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
-    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "close-phrase", "done-phrase"]);
+    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "close-phrase", "done-phrase", "left-open", "peer-gone"]);
     function getAttentionDir() {
       return path2.join(os.homedir(), ".claude-shared", "session-attention");
     }
@@ -312,6 +313,10 @@ var require_attention_state = __commonJS({
         const value = f[key] !== void 0 && f[key] !== null && f[key] !== "" && f[key] !== 0 ? f[key] : previous ? previous[key] : void 0;
         if (value !== void 0) state[key] = value;
       }
+      for (const key of STICKY) {
+        const value = f[key] !== void 0 ? f[key] : previous ? previous[key] : void 0;
+        if (Array.isArray(value) ? value.length > 0 : value) state[key] = value;
+      }
       state.updatedAt = new Date(now).toISOString();
       try {
         fs2.mkdirSync(path2.dirname(p), { recursive: true });
@@ -325,6 +330,7 @@ var require_attention_state = __commonJS({
     }
     function shouldNotifyTransition(previous, next) {
       if (!next || !NOTIFY_STATES.has(next.state)) return false;
+      if (previous && previous.openAsk && next.openAsk && STOP_REASONS.has(next.reason)) return false;
       if (previous && previous.state === next.state && previous.reason === next.reason && STOP_REASONS.has(next.reason)) {
         return false;
       }
@@ -384,9 +390,11 @@ var { shouldSkipForHost } = require_host_optout();
   }
   fs.mkdirSync(getStateDir(workspaceRoot), { recursive: true });
   advanceOnPrompt(workspaceRoot, sessionId);
+  const fromHim = !/^\s*(AGENT CHAT INBOX NOTIFICATION|Another Claude session sent a message|<(task-notification|cross-session-message|system-reminder)\b)/.test(typeof input.prompt === "string" ? input.prompt : "");
   writeAttentionState(sessionId, {
     state: "working",
     reason: "prompt",
+    openAsk: fromHim ? false : void 0,
     cwd: typeof input.cwd === "string" ? input.cwd : projectDir,
     configDir: process.env.CLAUDE_CONFIG_DIR || void 0,
     transcriptPath: typeof input.transcript_path === "string" ? input.transcript_path : void 0

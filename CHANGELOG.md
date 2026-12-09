@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **The session state means what it says.** An unanswered question keeps a session on "needs you" when a background task or another agent wakes it. Agent-chat mail still waiting for an answer counts as waiting even after you type another prompt, and so does an ending like "waiting for CI". If the agent it waits on has closed, it needs you.
+- **"Done" is checked.** A session that says it's finished is only marked done when none of its own edits are uncommitted, its commits are pushed, its worktrees are gone and its PRs are closed. A PR waiting on review or CI shows as waiting.
+
+### Fixed
+- Wording like "merged on your go" no longer reads as a question.
+
 ## [3.10.0] - 2026-12-06
 
 ### Added
