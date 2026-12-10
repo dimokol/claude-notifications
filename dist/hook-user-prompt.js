@@ -278,7 +278,7 @@ var require_attention_state = __commonJS({
     var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
     var STICKY = ["openAsk", "mail"];
     var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
-    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "close-phrase", "done-phrase", "left-open", "peer-gone"]);
+    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "close-phrase", "done-phrase", "left-open", "peer-gone", "handoff"]);
     function getAttentionDir() {
       return path2.join(os.homedir(), ".claude-shared", "session-attention");
     }

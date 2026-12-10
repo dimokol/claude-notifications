@@ -1185,23 +1185,27 @@ var require_stop_classifier = __commonJS({
     var QUESTION_LINE = /\?[\s*_)"'`\u201d]*$/;
     var QUESTION_THEN_REC = /\?[\s*_)"'`\u201d]*[(\-:]*\s*[*_]*\s*(i'?d? (recommend|suggest|lean)|recommend(ed|ation)?\b|rec\b|my (pick|vote|rec)\b|\u27a1)/;
     var ASK_PHRASE_RAW = /\byour (go|call|pick|answer|answers|decision|input|review)\b|\bneeds? your\b|\bwaiting (on|for) you\b|\b(questions?|decisions?) for you\b|\bopen questions?\b|\b(q\d+|questions?)\b[^.]*\bstill open\b/i;
-    var ASK_INSTRUCTION = /\b(tell|ping|message) me (when|once|whether|which|["'“*])|\breply (with )?([*_]*["'“](?!ok\b)|\d)|^(?:[-*\d.)\s]*)(say|answer) [*_]*["'“]|\bwait(s|ing)? on you\b|\bneeds? you to\b/i;
+    var ASK_INSTRUCTION = /\bdecide (whether|which|if)\b|\b(tell|ping|message) me (when|once|whether|which|["'“*])|\breply (with )?([*_]*["'“](?!ok\b)|\d)|^(?:[-*\d.)\s]*)(say|answer) [*_]*["'“]|\bwait(s|ing)? on you\b|\bneeds? you to\b/i;
     var ASK_SENTENCE = /\b(should (i|we)|shall (i|we)|do you|did you|are you|have you|want me|can (i|you)|could (i|you)|would you|may i)\b[^.?!]*\?/i;
     var NOT_ASK = /\b(merged|pushed|committed|released|closed|cleared|installed|posted|sent|deleted|removed|shipped|deployed|done|started)\b[^.?!;]*?\b(on|with|after) your (go|ok|call|answers?)\b|\b(nothing|never|not|won't|don't|isn't|no)\b[^.?!;]*\bwithout your (go|ok)\b|\bclosing needs your ok\b/gi;
+    var THIRD_PARTY_ASK = /\b(?!(?:i|we)\b)[a-z][\w-]*('ll| will)( then| also| still)? (ask|need|bring|show|want)s?\b[^.?!]*|\bthen (?!(?:i|we)\b)[a-z][\w-]* (asks|brings|shows|needs|wants)\b[^.?!]*/gi;
     var ASK_PHRASE = { test: (line) => {
-      const past = line.replace(NOT_ASK, "");
+      const past = line.replace(NOT_ASK, "").replace(THIRD_PARTY_ASK, "");
       const t = HELD_FOR_HIM.test(past) ? past : past.replace(ON_YOUR, "");
       return ASK_PHRASE_RAW.test(t) || ASK_INSTRUCTION.test(t) || ASK_SENTENCE.test(t);
     } };
     var ON_YOUR = /\bon your (pick|go|call|ok|word)\b/gi;
     var HELD_FOR_HIM = /\b(wait|hold|block|depend|need|pending|only|until)/i;
-    var WAIT_SAID = /\b(still |only |just |now )*waiting (on|for|until)\b|\bwaits? (on|for|until) (the|its|a|ci|lily)\b|\b(i'll|i will) (report|continue|pick (it |this )?up|merge|come back|check (again|back)|carry on|keep (waiting|watching)|write|send|bring|pass|retry|follow up|update|start)\b[^.?!]*\b(when|once|as soon as|after)\b|\b(when|once|as soon as)\b[^.?!]*,? (i'll|i will)\b|\bstays? open until\b|\b(is|are) still (running|building|working|reviewing|drafting|going)\b/;
+    var WAIT_SAID = /\b(still |only |just |now )*waiting (on|for|until)\b|\bwaits? (on|for|until)\b|\bthe wait is (on|for)\b|\b(i'll|i will) (report|continue|pick (it |this )?up|merge|come back|check (again|back)|carry on|keep (waiting|watching)|write|send|bring|pass|retry|follow up|update|start)\b[^.?!]*\b(when|once|as soon as|after)\b|\b(when|once|as soon as)\b[^.?!]*,? (i'll|i will)\b|\bstays? open until\b|\b(is|are) still (running|building|working|reviewing|drafting|going)\b/;
+    var TELL_HIM = /\b(tell|show|ping|bring|send|message|let) you\b|\b(report|reply) (back )?to you\b/g;
     var WAIT_ON_HIM = /\b(nothing|nobody|no one)\b|\byou(r|'ve|'re|'ll)?\b(?! (the|a) (report|result|summary))|\bdimokritos\b/;
     var ASK_HEADER = /^[#*_\s]*(open |pending )?(questions?|decisions?( needed| to make| pending)?)[*_\s:]*$/;
     var GRILL_QUESTION = /^(\u2753|[*_]*q\d+[*_]*\s*[-\u2013\u2014:])/;
     var GRILL_ANSWER = /^\u27a1/;
     var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
     var SELF_CLOSE = /\b(this|the) (tab|session) (closes|will close|is closing)\b[^.]*?\b(when|once|as soon as|after|at the end of) this (turn|reply|message)( (ends|finishes|is done))?/;
+    var HANDOFF = /(^|[.!:] |, so |, and )(i('ve| have)? )?handed (it |this( work)? |everything )?(off|over) to a (fresh|new) (tab|session)\b|(^|[.!] )the new (tab|session) (has )?confirmed\b/;
+    var STARTED_SUCCESSOR = /\b(i )?(started|opened|spawned) (one |a )?(new|fresh) (session|tab)\b|\bhandoff file\b/;
     var DONE_PHRASE = /\bnothing (else )?(is )?(left )?(open|pending)\b|\bno open loops?\b|\bsafe to close\b|\bhanded off to a (fresh|new) tab\b/;
     var NOT_YET = /\b(once|when|after|until|as soon as|if|but|except|unless|not|never|no longer)\b|n't safe/;
     var DONE_BLOCKER = /\bfor you to decide\b|\bdecide:|\bone ask\b|\bup to you\b|\bwaiting for your\b|\bstill needs? your\b|\bneeds? you\b|\byou('ll| will)? (still )?(need|have) to\b/;
@@ -1313,7 +1317,7 @@ var require_stop_classifier = __commonJS({
       for (const line of lines.slice(-3).reverse()) {
         for (const sentence of line.split(/(?<=[.!?;])\s+/)) {
           const n = normalize(sentence);
-          if (WAIT_SAID.test(n) && !WAIT_ON_HIM.test(n)) return sentence;
+          if (WAIT_SAID.test(n) && !WAIT_ON_HIM.test(n.replace(TELL_HIM, ""))) return sentence;
         }
       }
       return "";
@@ -1331,6 +1335,14 @@ var require_stop_classifier = __commonJS({
         }
       }
       return "";
+    }
+    function handoffLine(msg) {
+      if (typeof msg !== "string" || !msg) return "";
+      const lines = stripNoise(msg).split("\n").map((l) => l.trim());
+      const hit = lines.find((l) => HANDOFF.test(normalize(l)));
+      if (hit) return hit;
+      if (!STARTED_SUCCESSOR.test(normalize(msg))) return "";
+      return lines.find((l) => SELF_CLOSE.test(normalize(l))) || "";
     }
     function asksUser(msg) {
       return askLine(msg) !== "";
@@ -1415,6 +1427,8 @@ var require_stop_classifier = __commonJS({
       const p = payload && typeof payload === "object" ? payload : {};
       const msg = typeof p.last_assistant_message === "string" ? p.last_assistant_message : "";
       const turn = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
+      const handoff = handoffLine(msg);
+      if (handoff) return { state: "done", reason: "handoff", detail: cap(handoff) };
       const ask = askLine(msg) || earlierAsk(msg, turn);
       if (ask) return { state: "needs-you", reason: "stop", detail: cap(ask), openAsk: true };
       const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
@@ -1423,6 +1437,10 @@ var require_stop_classifier = __commonJS({
         const first = tasks.find((t) => t && t.description) || crons.find((c) => c && (c.prompt || c.description));
         const detail = first ? cap(first.description || first.prompt) : "";
         return { state: "waiting", reason: "background", detail };
+      }
+      const offersClose = normalize(msg).includes(normalize(CLOSE_PHRASE));
+      if (offersClose && !openLoop(msg)) {
+        return { state: "done", reason: "close-phrase", detail: cap(firstLine(msg)) };
       }
       const mail = opts.mail || pendingMail2(turn);
       if (mail.length > 0) {
@@ -1693,7 +1711,7 @@ var require_attention_state = __commonJS({
     var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
     var STICKY = ["openAsk", "mail"];
     var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
-    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "close-phrase", "done-phrase", "left-open", "peer-gone"]);
+    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "close-phrase", "done-phrase", "left-open", "peer-gone", "handoff"]);
     function getAttentionDir() {
       return path2.join(os2.homedir(), ".claude-shared", "session-attention");
     }
@@ -1985,7 +2003,7 @@ function findClaudePid(chain, configDir) {
       if (next.reason === "peer" && mail.every((m) => peerGone(m.to))) {
         next = { ...next, state: "needs-you", reason: "peer-gone", detail: `${mail[mail.length - 1].to} closed without answering` };
       }
-      if (next.state === "done" && transcriptPath) {
+      if (next.state === "done" && next.reason !== "handoff" && transcriptPath) {
         const left = await leftOpen(transcriptPath).catch(() => null);
         if (left) next = { ...next, state: left.on === "him" ? "needs-you" : "waiting", reason: left.on === "him" ? "left-open" : "pr", detail: left.detail.slice(0, 120) };
       }

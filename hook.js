@@ -299,7 +299,7 @@ function findClaudePid(chain, configDir) {
         next = { ...next, state: 'needs-you', reason: 'peer-gone', detail: `${mail[mail.length - 1].to} closed without answering` };
       }
       // "I'm finished" is a claim; check it before drawing the close mark.
-      if (next.state === 'done' && transcriptPath) {
+      if (next.state === 'done' && next.reason !== 'handoff' && transcriptPath) {
         const left = await leftOpen(transcriptPath).catch(() => null);
         if (left) next = { ...next, state: left.on === 'him' ? 'needs-you' : 'waiting', reason: left.on === 'him' ? 'left-open' : 'pr', detail: left.detail.slice(0, 120) };
       }

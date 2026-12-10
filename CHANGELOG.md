@@ -8,6 +8,9 @@
 
 ### Fixed
 - Wording like "merged on your go" no longer reads as a question.
+- **A handoff is done.** "I handed off to a fresh tab" (or a self-close right after starting a new session) marks the tab done, skipping the close check: the new tab owns the questions, mail and PRs.
+- **Waits on other sessions show no mark.** "The wait is on X", "all wait until X finishes" and "I'll merge it and tell you here" count as waiting, and another session's future ask ("PCDesk will then ask for your go") no longer reads as this tab asking. "Decide whether ..." now reads as an ask.
+- **An offer to close with nothing open is done even with unanswered mail.** Mail sent before it was a report, not a wait.
 
 ## [3.10.0] - 2026-12-06
 

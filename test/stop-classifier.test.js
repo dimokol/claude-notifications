@@ -236,7 +236,7 @@ test('done endings: self-close, nothing open, safe to close, handoff', () => {
     'I handed off to a new tab, and this session closes when this turn ends.',
   ]) {
     assert.deepEqual(done(msg).state, 'done', msg);
-    assert.equal(done(msg).reason, 'done-phrase', msg);
+    assert.equal(done(msg).reason, /handed off/i.test(msg) ? 'handoff' : 'done-phrase', msg);
   }
 });
 
@@ -289,6 +289,13 @@ test('done endings: negations and plans are not done', () => {
 test('done endings: background work and a pending peer still win', () => {
   assert.equal(classifyStop(stop('Nothing else is open.', { background_tasks: [{ description: 'x' }] }), []).state, 'waiting');
   assert.equal(classifyStop(stop('Nothing else is open.'), [human(), post({ room: 'r', from: 'me', to: 'p', message: 'hi' })]).state, 'waiting');
+});
+
+test('the close phrase with nothing open beats unanswered mail (a report, not a wait)', () => {
+  const entries = [human(), post({ to: 'harness-pc', message: 'Installed and running.' })];
+  assert.equal(classifyStop(stop(`I removed my worktree. Nothing is left for me to do here. ${CLOSE_PHRASE}.`), entries).state, 'done');
+  assert.notEqual(classifyStop(stop(`Once harness-pc confirms, ${CLOSE_PHRASE}.`), entries).state, 'done');
+  assert.equal(classifyStop(stop(`Done. ${CLOSE_PHRASE}.`, { background_tasks: [{ description: 'x' }] }), entries).state, 'waiting');
 });
 
 // A false close mark (2026-12-04): a peer's tab sweep woke a session whose
@@ -447,4 +454,56 @@ test('a question to him mid-line, or a "reply X", beats a wait', () => {
     assert.notEqual(classifyStop(stop(msg), []).openAsk, true, msg);
     assert.notEqual(classifyStop(stop(msg), []).state, 'waiting', msg);
   }
+});
+
+// Audit 2026-12-10: real endings a blind judge and he both read as "not on me".
+test('real ending: "The wait is on X ... I\'ll merge and tell you here" is waiting, not needs-you', () => {
+  const msg = 'Nothing from DeviceMailFix yet.\n\nThe wait is on DeviceMailFix confirming that the PC runs a release with `chat-cli.mjs`. When that arrives, I\'ll merge claude-setup PR #38 and tell you here.';
+  assert.equal(classifyStop(stop(msg), [human()]).state, 'waiting');
+});
+
+test('real ending: "all wait until X finishes and #34 merges" is waiting', () => {
+  const msg = 'It needs nothing more from me.\n\nThe rest is unchanged. The PC log study and Gaps 3 and 2 all wait until DeviceMailFix finishes and #34 merges.';
+  assert.equal(classifyStop(stop(msg), [human()]).state, 'waiting');
+});
+
+test('real ending: a peer that "will then ask for your go" is not this session asking', () => {
+  const msg = 'I told PCDesk the Mac and hub are done, but the PC is offline, so the message is queued. PCDesk will then ask for your go on the PC install in its tab.\n\nOnce the PC install is committed, I\'ll send its release id to the Mac session that merges claude-setup PR #38. That session is waiting for it.';
+  const r = classifyStop(stop(msg), [human(), post({ to: 'PCDesk', message: 'Mac done' })]);
+  assert.equal(r.state, 'waiting');
+});
+
+test('a spawned session that "asks your go before each commit" does not block the close', () => {
+  const msg = 'I opened a build session. Then it brings you a short plan to approve and asks your go before each commit. It will also show you the final wording.\n\nThe only open item is the Pixel. The build session tracks that.\n\n' + CLOSE_PHRASE + '.';
+  assert.equal(classifyStop(stop(msg), [human()]).state, 'done');
+});
+
+test('a handoff to a fresh tab is done, even with asks the successor will repeat or mail it inherits', () => {
+  for (const msg of [
+    'Handed off to a fresh tab, "Build grants". It will ask you the two open questions again.\n/Users/x/handoffs/a.md',
+    'I handed off to a fresh tab because this session\'s context got too large. PR #21 is open and waiting on review.\nHandoff file:\n/Users/x/handoffs/b.md',
+    'The new tab confirmed it started and takes over.\n1. **Smooth test.** Look relayed your go for it this morning, so you can see it before you pick a fix.\nThe handoff file:\n/Users/x/handoffs/c.md',
+    'I started one new session to handle both items. It needs your go before committing.\nThis tab closes when this reply ends.'
+  ]) {
+    const r = classifyStop(stop(msg), [human(), post({ to: 'ota-side', message: 'READY' })]);
+    assert.equal(r.state, 'done', msg);
+    assert.equal(r.reason, 'handoff', msg);
+  }
+});
+
+test('a handoff that is only promised is not done', () => {
+  const r = classifyStop(stop('I\'ll hand off to a fresh tab once you answer. Should I keep the worktree?'), [human()]);
+  assert.equal(r.state, 'needs-you');
+});
+
+test('"decide whether" at the end is an ask', () => {
+  const r = classifyStop(stop('Her session should say which account each profile uses. If one is Flarmio, decide whether it should be on her laptop at all.'), [human(), post({ to: 'harness-pc', message: 'x' })]);
+  assert.equal(r.state, 'needs-you');
+});
+
+test('a peer\'s handoff or a quoted one is not this tab handing off', () => {
+  for (const msg of [
+    'tire-v2-task15b handed off to a fresh session under the same name, so your answers still reach it.\n2. **Copy the page to the PC?** Rec: yes.',
+    'So sessions that ended differently get a warning. Examples: a handoff ("I handed off to a new tab..."). Should I widen it?'
+  ]) assert.equal(classifyStop(stop(msg), [human()]).state, 'needs-you', msg);
 });
