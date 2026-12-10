@@ -74,3 +74,21 @@ test('permission and question repeats are left to stage dedup (back-to-back ques
   assert.equal(shouldNotifyTransition(s('needs-you', 'question'), s('needs-you', 'question')), true);
   assert.equal(shouldNotifyTransition(s('needs-you', 'permission'), s('needs-you', 'permission')), true);
 });
+
+test('openAsk and mail stick until a writer sets them again', () => {
+  const read = () => readAttentionState('s-sticky');
+  writeAttentionState('s-sticky', { state: 'needs-you', reason: 'stop', openAsk: true, mail: [{ id: 'p', to: 'x' }] }, { now: 1 });
+  writeAttentionState('s-sticky', { state: 'needs-you', reason: 'permission' }, { now: 2 });
+  assert.equal(read().openAsk, true);
+  writeAttentionState('s-sticky', { state: 'working', reason: 'prompt', openAsk: false }, { now: 3 });
+  assert.equal('openAsk' in read(), false);
+  assert.equal(read().mail.length, 1);
+  writeAttentionState('s-sticky', { state: 'done', reason: 'close-phrase', mail: [] }, { now: 4 });
+  assert.equal('mail' in read(), false);
+});
+
+test('a question still open after a wake-up does not notify again', () => {
+  const next = { state: 'needs-you', reason: 'stop', openAsk: true };
+  assert.equal(shouldNotifyTransition({ state: 'working', reason: 'prompt', openAsk: true }, next), false);
+  assert.equal(shouldNotifyTransition({ state: 'working', reason: 'prompt' }, next), true);
+});

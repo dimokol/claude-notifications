@@ -1180,15 +1180,32 @@ var require_stop_classifier = __commonJS({
     var CLOSE_PHRASE = "Reply ok and I'll close this session";
     var MAX_DETAIL = 120;
     var AGENT_CHAT_POST = "mcp__agent-chat__post";
+    var AGENT_CHAT_INBOX = "mcp__agent-chat__inbox";
     var ASK_TAIL_CHARS = 600;
     var QUESTION_LINE = /\?[\s*_)"'`\u201d]*$/;
     var QUESTION_THEN_REC = /\?[\s*_)"'`\u201d]*[(\-:]*\s*[*_]*\s*(i'?d? (recommend|suggest|lean)|recommend(ed|ation)?\b|rec\b|my (pick|vote|rec)\b|\u27a1)/;
-    var ASK_PHRASE = /\byour (go|call|pick|answer|answers|decision|input|review)\b|\bneeds? your\b|\bwaiting (on|for) you\b|\b(questions?|decisions?) for you\b|\bopen questions?\b|\b(q\d+|questions?)\b[^.]*\bstill open\b/i;
+    var ASK_PHRASE_RAW = /\byour (go|call|pick|answer|answers|decision|input|review)\b|\bneeds? your\b|\bwaiting (on|for) you\b|\b(questions?|decisions?) for you\b|\bopen questions?\b|\b(q\d+|questions?)\b[^.]*\bstill open\b/i;
+    var ASK_INSTRUCTION = /\bdecide (whether|which|if)\b|\b(tell|ping|message) me (when|once|whether|which|["'“*])|\breply (with )?([*_]*["'“](?!ok\b)|\d)|^(?:[-*\d.)\s]*)(say|answer) [*_]*["'“]|\bwait(s|ing)? on you\b|\bneeds? you to\b/i;
+    var ASK_SENTENCE = /\b(should (i|we)|shall (i|we)|do you|did you|are you|have you|want me|can (i|you)|could (i|you)|would you|may i)\b[^.?!]*\?/i;
+    var NOT_ASK = /\b(merged|pushed|committed|released|closed|cleared|installed|posted|sent|deleted|removed|shipped|deployed|done|started)\b[^.?!;]*?\b(on|with|after) your (go|ok|call|answers?)\b|\b(nothing|never|not|won't|don't|isn't|no)\b[^.?!;]*\bwithout your (go|ok)\b|\bclosing needs your ok\b/gi;
+    var THIRD_PARTY_ASK = /\b(?!(?:i|we)\b)[a-z][\w-]*('ll| will)( then| also| still)? (ask|need|bring|show|want)s?\b[^.?!]*|\bthen (?!(?:i|we)\b)[a-z][\w-]* (asks|brings|shows|needs|wants)\b[^.?!]*/gi;
+    var ASK_PHRASE = { test: (line) => {
+      const past = line.replace(NOT_ASK, "").replace(THIRD_PARTY_ASK, "");
+      const t = HELD_FOR_HIM.test(past) ? past : past.replace(ON_YOUR, "");
+      return ASK_PHRASE_RAW.test(t) || ASK_INSTRUCTION.test(t) || ASK_SENTENCE.test(t);
+    } };
+    var ON_YOUR = /\bon your (pick|go|call|ok|word)\b/gi;
+    var HELD_FOR_HIM = /\b(wait|hold|block|depend|need|pending|only|until)/i;
+    var WAIT_SAID = /\b(still |only |just |now )*waiting (on|for|until)\b|\bwaits? (on|for|until)\b|\bthe wait is (on|for)\b|\b(i'll|i will) (report|continue|pick (it |this )?up|merge|come back|check (again|back)|carry on|keep (waiting|watching)|write|send|bring|pass|retry|follow up|update|start)\b[^.?!]*\b(when|once|as soon as|after)\b|\b(when|once|as soon as)\b[^.?!]*,? (i'll|i will)\b|\bstays? open until\b|\b(is|are) still (running|building|working|reviewing|drafting|going)\b/;
+    var TELL_HIM = /\b(tell|show|ping|bring|send|message|let) you\b|\b(report|reply) (back )?to you\b/g;
+    var WAIT_ON_HIM = /\b(nothing|nobody|no one)\b|\byou(r|'ve|'re|'ll)?\b(?! (the|a) (report|result|summary))|\bdimokritos\b/;
     var ASK_HEADER = /^[#*_\s]*(open |pending )?(questions?|decisions?( needed| to make| pending)?)[*_\s:]*$/;
     var GRILL_QUESTION = /^(\u2753|[*_]*q\d+[*_]*\s*[-\u2013\u2014:])/;
     var GRILL_ANSWER = /^\u27a1/;
     var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
     var SELF_CLOSE = /\b(this|the) (tab|session) (closes|will close|is closing)\b[^.]*?\b(when|once|as soon as|after|at the end of) this (turn|reply|message)( (ends|finishes|is done))?/;
+    var HANDOFF = /(^|[.!:] |, so |, and )(i('ve| have)? )?handed (it |this( work)? |everything )?(off|over) to a (fresh|new) (tab|session)\b|(^|[.!] )the new (tab|session) (has )?confirmed\b/;
+    var STARTED_SUCCESSOR = /\b(i )?(started|opened|spawned) (one |a )?(new|fresh) (session|tab)\b|\bhandoff file\b/;
     var DONE_PHRASE = /\bnothing (else )?(is )?(left )?(open|pending)\b|\bno open loops?\b|\bsafe to close\b|\bhanded off to a (fresh|new) tab\b/;
     var NOT_YET = /\b(once|when|after|until|as soon as|if|but|except|unless|not|never|no longer)\b|n't safe/;
     var DONE_BLOCKER = /\bfor you to decide\b|\bdecide:|\bone ask\b|\bup to you\b|\bwaiting for your\b|\bstill needs? your\b|\bneeds? you\b|\byou('ll| will)? (still )?(need|have) to\b/;
@@ -1237,20 +1254,37 @@ var require_stop_classifier = __commonJS({
       const near = sentences.slice(-2).join(" ");
       return CONDITIONAL.test(near.replace(normalize(CLOSE_PHRASE), "")) ? near : "";
     }
-    function earlierStops(entries) {
-      let start = 0;
-      for (let i = entries.length - 1; i >= 0; i--) {
-        if (entryOrigin(entries[i]) === "human") {
-          start = i;
-          break;
+    function isStop(e) {
+      return !!e && e.type === "system" && e.subtype === "stop_hook_summary";
+    }
+    function lastReply(entries) {
+      const asked = /* @__PURE__ */ new Set();
+      let at = 0;
+      entries.forEach((e, i) => {
+        if (entryOrigin(e) === "human") {
+          at = i;
+          return;
         }
-      }
+        if (!e || e.isSidechain) return;
+        const content = e.message && e.message.content;
+        if (!Array.isArray(content)) return;
+        for (const b of content) {
+          if (!b) continue;
+          if (e.type === "assistant" && b.type === "tool_use" && b.name === "AskUserQuestion") asked.add(b.id);
+          if (e.type === "user" && b.type === "tool_result" && asked.has(b.tool_use_id) && !b.is_error) at = i;
+        }
+      });
+      return at;
+    }
+    function earlierStops(entries) {
+      const start = lastReply(entries);
+      const marked = entries.some(isStop);
       const out = [];
       let last = "";
       for (let i = start; i < entries.length; i++) {
         const e = entries[i];
         const origin = entryOrigin(e);
-        if (origin && origin !== "human") {
+        if (marked ? isStop(e) : origin && origin !== "human") {
           if (last) out.push(last);
           last = "";
         } else if (e.type === "assistant" && !e.isSidechain && e.message) {
@@ -1262,15 +1296,29 @@ var require_stop_classifier = __commonJS({
       }
       return out;
     }
-    function openLoop(msg, entries) {
+    function openLoop(msg) {
       const text = stripNoise(msg);
       const ask = askLine(text, true);
       if (ask) return ask;
-      const cond = conditionalClose(msg);
-      if (cond) return cond;
+      return conditionalClose(msg);
+    }
+    function earlierAsk(msg, entries) {
       for (const prev of earlierStops(entries)) {
-        const earlier = askLine(prev);
-        if (earlier) return earlier;
+        if (prev === msg) continue;
+        const ask = askLine(prev);
+        if (ask) return ask;
+      }
+      return "";
+    }
+    function waitLine(msg) {
+      const text = stripNoise(msg);
+      if (askLine(text, true) || DONE_BLOCKER.test(normalize(text))) return "";
+      const lines = text.split("\n").map((l) => l.trim()).filter((l) => l && !PATH_LINE.test(l));
+      for (const line of lines.slice(-3).reverse()) {
+        for (const sentence of line.split(/(?<=[.!?;])\s+/)) {
+          const n = normalize(sentence);
+          if (WAIT_SAID.test(n) && !WAIT_ON_HIM.test(n.replace(TELL_HIM, ""))) return sentence;
+        }
       }
       return "";
     }
@@ -1287,6 +1335,14 @@ var require_stop_classifier = __commonJS({
         }
       }
       return "";
+    }
+    function handoffLine(msg) {
+      if (typeof msg !== "string" || !msg) return "";
+      const lines = stripNoise(msg).split("\n").map((l) => l.trim());
+      const hit = lines.find((l) => HANDOFF.test(normalize(l)));
+      if (hit) return hit;
+      if (!STARTED_SUCCESSOR.test(normalize(msg))) return "";
+      return lines.find((l) => SELF_CLOSE.test(normalize(l))) || "";
     }
     function asksUser(msg) {
       return askLine(msg) !== "";
@@ -1307,42 +1363,74 @@ var require_stop_classifier = __commonJS({
       if (!text || text.startsWith("<")) return null;
       return "human";
     }
-    function directPostTarget(entry) {
-      if (!entry || entry.type !== "assistant" || entry.isSidechain) return "";
-      const content = entry.message && entry.message.content;
-      if (!Array.isArray(content)) return "";
-      let target = "";
-      for (const b of content) {
-        if (!b || b.type !== "tool_use" || b.name !== AGENT_CHAT_POST) continue;
-        const input = b.input || {};
-        if (typeof input.to === "string" && input.to && input.fyi !== true) target = input.to;
-      }
-      return target;
+    function resultText(b) {
+      return typeof b.content === "string" ? b.content : textOf(b.content);
     }
-    function pendingPeer(entries) {
-      let start = 0;
-      for (let i = entries.length - 1; i >= 0; i--) {
-        if (entryOrigin(entries[i]) === "human") {
-          start = i;
-          break;
+    function pendingMail2(entries, carried = []) {
+      let open = carried.filter((m) => m && typeof m.to === "string" && m.to);
+      const inboxCalls = /* @__PURE__ */ new Set();
+      let unread = false;
+      for (const e of entries) {
+        if (!e || e.isSidechain) continue;
+        if (entryOrigin(e) === "peer") {
+          const name = e.origin && e.origin.name;
+          if (name) open = open.filter((m) => !sameName(m.to, name));
+          else unread = true;
+        }
+        const content = e.message && e.message.content;
+        if (!Array.isArray(content)) continue;
+        for (const b of content) {
+          if (!b) continue;
+          if (e.type === "assistant" && b.type === "tool_use") {
+            const input = b.input || {};
+            if (b.name === AGENT_CHAT_INBOX) inboxCalls.add(b.id);
+            if (b.name === AGENT_CHAT_POST && typeof input.to === "string" && input.to && input.fyi !== true) {
+              if (unread) {
+                open = [];
+                unread = false;
+              }
+              open = [...open.filter((m) => m.id !== b.id), { id: b.id, to: input.to }];
+            }
+          } else if (e.type === "user" && b.type === "tool_result") {
+            if (b.is_error) {
+              open = open.filter((m) => m.id !== b.tool_use_id);
+              continue;
+            }
+            const text = resultText(b);
+            const sent = open.find((m) => m.id === b.tool_use_id);
+            if (sent) {
+              const id = /"message_id"\s*:\s*"([^"]+)"/.exec(text);
+              if (id) sent.message = id[1];
+            } else if (inboxCalls.has(b.tool_use_id)) {
+              let mail;
+              try {
+                mail = JSON.parse(text);
+              } catch (_) {
+                mail = null;
+              }
+              if (!Array.isArray(mail)) continue;
+              unread = false;
+              for (const got of mail) {
+                if (!got) continue;
+                open = open.filter((m) => !sameName(m.to, got.from) && !(m.message && m.message === got.reply_to));
+              }
+            }
+          }
         }
       }
-      let waitingOn = "";
-      for (let i = start; i < entries.length; i++) {
-        const to = directPostTarget(entries[i]);
-        if (to) {
-          waitingOn = to;
-          continue;
-        }
-        if (waitingOn && entryOrigin(entries[i]) === "peer") waitingOn = "";
-      }
-      return waitingOn;
+      return unread ? [] : open;
     }
-    function classifyStop2(payload, entries) {
+    function sameName(a, b) {
+      return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+    }
+    function classifyStop2(payload, entries, opts = {}) {
       const p = payload && typeof payload === "object" ? payload : {};
       const msg = typeof p.last_assistant_message === "string" ? p.last_assistant_message : "";
-      const ask = askLine(msg);
-      if (ask) return { state: "needs-you", reason: "stop", detail: cap(ask) };
+      const turn = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
+      const handoff = handoffLine(msg);
+      if (handoff) return { state: "done", reason: "handoff", detail: cap(handoff) };
+      const ask = askLine(msg) || earlierAsk(msg, turn);
+      if (ask) return { state: "needs-you", reason: "stop", detail: cap(ask), openAsk: true };
       const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
       const crons = Array.isArray(p.session_crons) ? p.session_crons : [];
       if (tasks.length > 0 || crons.length > 0) {
@@ -1350,23 +1438,217 @@ var require_stop_classifier = __commonJS({
         const detail = first ? cap(first.description || first.prompt) : "";
         return { state: "waiting", reason: "background", detail };
       }
-      const turn = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
-      const peer = pendingPeer(turn);
-      if (peer) return { state: "waiting", reason: "peer", detail: cap(`reply from ${peer}`) };
-      if (normalize(msg).includes(normalize(CLOSE_PHRASE))) {
-        const open = openLoop(msg, turn);
-        if (open) return { state: "needs-you", reason: "stop", detail: cap(open) };
-        return { state: "done", reason: "close-phrase", detail: firstLine(msg) };
+      const offersClose = normalize(msg).includes(normalize(CLOSE_PHRASE));
+      if (offersClose && !openLoop(msg)) {
+        return { state: "done", reason: "close-phrase", detail: cap(firstLine(msg)) };
       }
-      const finished = doneLine(msg);
-      if (finished) {
-        const open = openLoop(msg, turn);
-        if (open) return { state: "needs-you", reason: "stop", detail: cap(open) };
-        return { state: "done", reason: "done-phrase", detail: cap(finished) };
+      const mail = opts.mail || pendingMail2(turn);
+      if (mail.length > 0) {
+        return { state: "waiting", reason: "peer", detail: cap(`reply from ${mail[mail.length - 1].to}`) };
       }
+      const closing = normalize(msg).includes(normalize(CLOSE_PHRASE));
+      const finished = closing ? firstLine(msg) : doneLine(msg);
+      if (closing || finished) {
+        const open = openLoop(msg);
+        if (open) return { state: "needs-you", reason: "stop", detail: cap(open) };
+        return { state: "done", reason: closing ? "close-phrase" : "done-phrase", detail: cap(finished) };
+      }
+      const wait = msg ? waitLine(msg) : "";
+      if (wait) return { state: "waiting", reason: "said", detail: cap(wait) };
       return { state: "needs-you", reason: "stop", detail: firstLine(msg) };
     }
-    module2.exports = { classifyStop: classifyStop2, entryOrigin, asksUser, CLOSE_PHRASE, MAX_DETAIL };
+    module2.exports = { classifyStop: classifyStop2, pendingMail: pendingMail2, entryOrigin, asksUser, CLOSE_PHRASE, MAX_DETAIL };
+  }
+});
+
+// lib/close-check.js
+var require_close_check = __commonJS({
+  "lib/close-check.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var os2 = require("os");
+    var path2 = require("path");
+    var readline = require("readline");
+    var { execFile: execFile2 } = require("child_process");
+    var EDIT_TOOLS = /* @__PURE__ */ new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+    var PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
+    var INTERESTING = /"(?:Edit|Write|MultiEdit|NotebookEdit)"|git[^\n]{0,80}\bcommit\b|worktree add|gh pr create|EnterWorktree|"tool_result"/;
+    function run(cmd, args, timeout) {
+      return new Promise((resolve) => {
+        execFile2(cmd, args, { timeout, windowsHide: true, maxBuffer: 4 << 20 }, (err, stdout) => resolve(err ? null : String(stdout)));
+      });
+    }
+    async function collect(transcriptPath) {
+      const did = { files: /* @__PURE__ */ new Set(), commitDirs: /* @__PURE__ */ new Set(), worktreeCmds: [], prs: /* @__PURE__ */ new Set(), startedAt: "" };
+      const prCalls = /* @__PURE__ */ new Set();
+      let input;
+      try {
+        fs2.accessSync(transcriptPath, fs2.constants.R_OK);
+        input = fs2.createReadStream(transcriptPath, "utf8");
+      } catch (_) {
+        return did;
+      }
+      for await (const line of readline.createInterface({ input, crlfDelay: Infinity })) {
+        if (!did.startedAt) {
+          const m = /"timestamp":"([^"]+)"/.exec(line);
+          if (m) did.startedAt = m[1];
+        }
+        if (!INTERESTING.test(line)) continue;
+        if (line.includes('"tool_result"') && !line.includes('"tool_use"') && prCalls.size === 0) continue;
+        let e;
+        try {
+          e = JSON.parse(line);
+        } catch (_) {
+          continue;
+        }
+        const content = e && e.message && e.message.content;
+        if (!Array.isArray(content)) continue;
+        for (const b of content) {
+          if (!b) continue;
+          const i = b.input || {};
+          if (b.type === "tool_use" && EDIT_TOOLS.has(b.name)) {
+            const f = i.file_path || i.notebook_path;
+            if (typeof f === "string" && path2.isAbsolute(f)) did.files.add(f);
+          } else if (b.type === "tool_use" && b.name === "Bash" && typeof i.command === "string") {
+            const cmd = i.command;
+            if (/\bgit\b[^\n;&|]*\bcommit\b/.test(cmd)) {
+              if (e.cwd) did.commitDirs.add(e.cwd);
+              for (const m of cmd.matchAll(/(?:\bcd|\bgit -C)\s+("[^"]+"|'[^']+'|\S+)/g)) {
+                const d = m[1].replace(/^["']|["']$/g, "").replace(/^~(?=\/|$)/, os2.homedir());
+                if (path2.isAbsolute(d)) did.commitDirs.add(d);
+              }
+            }
+            if (/\bgit\b[^\n;&|]*\bworktree add\b/.test(cmd)) did.worktreeCmds.push(cmd);
+            if (/\bgh pr create\b/.test(cmd)) prCalls.add(b.id);
+          } else if (b.type === "tool_use" && b.name === "EnterWorktree") {
+            did.worktreeCmds.push(JSON.stringify(i));
+          } else if (b.type === "tool_result" && prCalls.has(b.tool_use_id)) {
+            prCalls.delete(b.tool_use_id);
+            const url = PR_URL.exec(JSON.stringify(b.content || ""));
+            if (url && !b.is_error) did.prs.add(url[0]);
+          }
+        }
+      }
+      return did;
+    }
+    function existingDir(p) {
+      let d = p;
+      for (; ; ) {
+        try {
+          if (fs2.statSync(d).isDirectory()) return d;
+        } catch (_) {
+        }
+        const up = path2.dirname(d);
+        if (up === d) return d;
+        d = up;
+      }
+    }
+    function real(p) {
+      try {
+        return fs2.realpathSync(p);
+      } catch (_) {
+        return p;
+      }
+    }
+    async function repoOf(dir, git) {
+      const out = await git(["-C", existingDir(dir), "rev-parse", "--show-toplevel"]);
+      return out ? real(out.trim()) : null;
+    }
+    function prWaitsOn(pr) {
+      const checks = Array.isArray(pr.statusCheckRollup) ? pr.statusCheckRollup : [];
+      const failed = checks.some((c) => /^(FAILURE|ERROR|TIMED_OUT|CANCELLED|ACTION_REQUIRED)$/.test(c.conclusion || c.state || ""));
+      if (failed || pr.isDraft || pr.reviewDecision === "CHANGES_REQUESTED") return "him";
+      const pending = checks.some((c) => c.status && c.status !== "COMPLETED" || c.state === "PENDING" || c.state === "EXPECTED");
+      return pending || pr.reviewDecision === "REVIEW_REQUIRED" ? "other" : "him";
+    }
+    async function leftOpen2(transcriptPath, { git, gh } = {}) {
+      const runGit = git || ((args) => run("git", ["--no-optional-locks", ...args], 5e3));
+      const runGh = gh || ((args) => run("gh", args, 8e3));
+      const did = await collect(transcriptPath);
+      const mine = [];
+      const others = [];
+      const byRepo = /* @__PURE__ */ new Map();
+      for (const f of did.files) {
+        const root = await repoOf(path2.dirname(f), runGit);
+        if (!root) continue;
+        if (!byRepo.has(root)) byRepo.set(root, []);
+        byRepo.get(root).push(path2.join(real(existingDir(path2.dirname(f))), path2.basename(f)));
+      }
+      for (const [root, files] of byRepo) {
+        const inside = files.filter((f) => f.startsWith(root + path2.sep) && fs2.existsSync(f));
+        if (inside.length === 0) continue;
+        const out = await runGit(["-C", root, "status", "--porcelain", "--untracked-files=all", "--", ...inside]);
+        const n = out ? out.split("\n").filter(Boolean).length : 0;
+        if (n > 0) mine.push(`${n} uncommitted file${n > 1 ? "s" : ""} in ${path2.basename(root)}`);
+      }
+      const committed = /* @__PURE__ */ new Set();
+      for (const d of did.commitDirs) {
+        const root = await repoOf(d, runGit);
+        if (root) committed.add(root);
+      }
+      for (const root of committed) {
+        const remotes = await runGit(["-C", root, "remote"]);
+        if (!remotes || !remotes.trim()) continue;
+        const out = await runGit(["-C", root, "log", "--format=%h", ...did.startedAt ? [`--since=${did.startedAt}`] : [], "HEAD", "--not", "--remotes"]);
+        const n = out ? out.split("\n").filter(Boolean).length : 0;
+        if (n > 0) mine.push(`${n} unpushed commit${n > 1 ? "s" : ""} in ${path2.basename(root)}`);
+      }
+      if (did.worktreeCmds.length > 0) {
+        const seen = /* @__PURE__ */ new Set();
+        for (const root of /* @__PURE__ */ new Set([...byRepo.keys(), ...committed])) {
+          const out = await runGit(["-C", root, "worktree", "list", "--porcelain"]);
+          const paths = (out || "").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9));
+          for (const p of paths.slice(1)) {
+            const name = path2.basename(p);
+            if (seen.has(p) || !did.worktreeCmds.some((c) => c.split(/[\s"'/\\]+/).includes(name))) continue;
+            seen.add(p);
+            mine.push(`worktree ${name} still there`);
+          }
+        }
+      }
+      for (const url of did.prs) {
+        const label = `PR #${url.split("/").pop()}`;
+        const out = await runGh(["pr", "view", url, "--json", "state,isDraft,reviewDecision,statusCheckRollup"]);
+        let pr = null;
+        try {
+          pr = JSON.parse(out);
+        } catch (_) {
+        }
+        if (!pr) mine.push(`couldn't check ${label}`);
+        else if (pr.state === "OPEN") {
+          if (prWaitsOn(pr) === "other") others.push(`${label} waits on review or CI`);
+          else mine.push(`${label} is still open`);
+        }
+      }
+      if (others.length > 0 && mine.every((m) => m.startsWith("worktree "))) return { on: "other", detail: others.join(", ") };
+      if (mine.length > 0) return { on: "him", detail: [...mine, ...others].join(", ") };
+      return null;
+    }
+    module2.exports = { leftOpen: leftOpen2, collect, prWaitsOn };
+  }
+});
+
+// lib/peer-status.js
+var require_peer_status = __commonJS({
+  "lib/peer-status.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var os2 = require("os");
+    var path2 = require("path");
+    var { execFileSync } = require("child_process");
+    function chatCli() {
+      const root = process.env.AGENT_CHAT_STATE_ROOT || path2.join(os2.homedir(), ".local", "state", "agent-chat");
+      const release = path2.join(root, "release-root");
+      const id = JSON.parse(fs2.readFileSync(path2.join(release, "current.json"), "utf8")).current.id;
+      return path2.join(release, "releases", id, "chat-cli.mjs");
+    }
+    function peerGone2(name, run = (n) => execFileSync(process.execPath, [chatCli(), "owner", n, "--json"], { timeout: 3e3, windowsHide: true, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })) {
+      try {
+        const rows = JSON.parse(run(name));
+        return Array.isArray(rows) && rows.length > 0 && rows.every((r) => r && r.status === "closed");
+      } catch (_) {
+        return false;
+      }
+    }
+    module2.exports = { peerGone: peerGone2 };
   }
 });
 
@@ -1427,8 +1709,9 @@ var require_attention_state = __commonJS({
     var path2 = require("path");
     var SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
     var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
+    var STICKY = ["openAsk", "mail"];
     var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
-    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "close-phrase", "done-phrase"]);
+    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "close-phrase", "done-phrase", "left-open", "peer-gone", "handoff"]);
     function getAttentionDir() {
       return path2.join(os2.homedir(), ".claude-shared", "session-attention");
     }
@@ -1436,7 +1719,7 @@ var require_attention_state = __commonJS({
       if (typeof sessionId !== "string" || !SAFE_ID.test(sessionId)) return null;
       return path2.join(getAttentionDir(), `${sessionId}.json`);
     }
-    function readAttentionState(sessionId) {
+    function readAttentionState2(sessionId) {
       const p = getAttentionPath(sessionId);
       if (!p) return null;
       try {
@@ -1448,7 +1731,7 @@ var require_attention_state = __commonJS({
     function writeAttentionState2(sessionId, fields, { now = Date.now() } = {}) {
       const p = getAttentionPath(sessionId);
       if (!p) return { written: false, previous: null };
-      const previous = readAttentionState(sessionId);
+      const previous = readAttentionState2(sessionId);
       if (previous && Date.parse(previous.updatedAt) > now) return { written: false, previous };
       const f = fields || {};
       const state = {
@@ -1463,6 +1746,10 @@ var require_attention_state = __commonJS({
         const value = f[key] !== void 0 && f[key] !== null && f[key] !== "" && f[key] !== 0 ? f[key] : previous ? previous[key] : void 0;
         if (value !== void 0) state[key] = value;
       }
+      for (const key of STICKY) {
+        const value = f[key] !== void 0 ? f[key] : previous ? previous[key] : void 0;
+        if (Array.isArray(value) ? value.length > 0 : value) state[key] = value;
+      }
       state.updatedAt = new Date(now).toISOString();
       try {
         fs2.mkdirSync(path2.dirname(p), { recursive: true });
@@ -1476,12 +1763,13 @@ var require_attention_state = __commonJS({
     }
     function shouldNotifyTransition2(previous, next) {
       if (!next || !NOTIFY_STATES.has(next.state)) return false;
+      if (previous && previous.openAsk && next.openAsk && STOP_REASONS.has(next.reason)) return false;
       if (previous && previous.state === next.state && previous.reason === next.reason && STOP_REASONS.has(next.reason)) {
         return false;
       }
       return true;
     }
-    module2.exports = { getAttentionDir, getAttentionPath, readAttentionState, writeAttentionState: writeAttentionState2, shouldNotifyTransition: shouldNotifyTransition2 };
+    module2.exports = { getAttentionDir, getAttentionPath, readAttentionState: readAttentionState2, writeAttentionState: writeAttentionState2, shouldNotifyTransition: shouldNotifyTransition2 };
   }
 });
 
@@ -1509,9 +1797,11 @@ var { readTerminalNamesCache, lookupCustomName } = require_terminal_names();
 var { isExecutable, normalizeEditorHost, readEditorHost, safeCliName } = require_mac_code_cli();
 var { foreignHostApp } = require_mac_host_app();
 var { shouldSkipForHost } = require_host_optout();
-var { classifyStop } = require_stop_classifier();
+var { classifyStop, pendingMail } = require_stop_classifier();
+var { leftOpen } = require_close_check();
+var { peerGone } = require_peer_status();
 var { readTurnEntries } = require_transcript_turn();
-var { writeAttentionState, shouldNotifyTransition } = require_attention_state();
+var { readAttentionState, writeAttentionState, shouldNotifyTransition } = require_attention_state();
 var SHELL_PROCESS_NAMES = /* @__PURE__ */ new Set([
   "bash.exe",
   "sh.exe",
@@ -1706,9 +1996,19 @@ function findClaudePid(chain, configDir) {
   if (sessionId && (rawEvent === "stop" || rawEvent === "permissionrequest" || rawEvent === "pretooluse")) {
     let next;
     if (rawEvent === "stop") {
-      next = classifyStop(hookInput, transcriptPath ? readTurnEntries(transcriptPath) : []);
+      const entries = transcriptPath ? readTurnEntries(transcriptPath) : [];
+      const before = readAttentionState(sessionId);
+      const mail = pendingMail(entries, before && Array.isArray(before.mail) ? before.mail : []);
+      next = { openAsk: false, mail, ...classifyStop(hookInput, entries, { mail }) };
+      if (next.reason === "peer" && mail.every((m) => peerGone(m.to))) {
+        next = { ...next, state: "needs-you", reason: "peer-gone", detail: `${mail[mail.length - 1].to} closed without answering` };
+      }
+      if (next.state === "done" && next.reason !== "handoff" && transcriptPath) {
+        const left = await leftOpen(transcriptPath).catch(() => null);
+        if (left) next = { ...next, state: left.on === "him" ? "needs-you" : "waiting", reason: left.on === "him" ? "left-open" : "pr", detail: left.detail.slice(0, 120) };
+      }
     } else {
-      next = question || toolName === "AskUserQuestion" ? { state: "needs-you", reason: "question", detail: question } : { state: "needs-you", reason: "permission", detail: toolName };
+      next = question || toolName === "AskUserQuestion" ? { state: "needs-you", reason: "question", detail: question, openAsk: false } : { state: "needs-you", reason: "permission", detail: toolName };
     }
     const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
     const res = writeAttentionState(sessionId, {

@@ -42,6 +42,9 @@ const { shouldSkipForHost } = require('./lib/host-optout');
   fs.mkdirSync(getStateDir(workspaceRoot), { recursive: true });
   advanceOnPrompt(workspaceRoot, sessionId);
 
+  // A peer's or task's wake-up is not him: his open question stays open.
+  const fromHim = !/^\s*(AGENT CHAT INBOX NOTIFICATION|Another Claude session sent a message|<(task-notification|cross-session-message|system-reminder)\b)/.test(typeof input.prompt === 'string' ? input.prompt : '');
+
   // He acted: the tab's mark clears. Pids carry over from the last Stop or
   // permission event (this hook is synchronous, so no process walk here).
   // Must print nothing: UserPromptSubmit stdout is injected into the model's
@@ -49,6 +52,7 @@ const { shouldSkipForHost } = require('./lib/host-optout');
   writeAttentionState(sessionId, {
     state: 'working',
     reason: 'prompt',
+    openAsk: fromHim ? false : undefined,
     cwd: typeof input.cwd === 'string' ? input.cwd : projectDir,
     configDir: process.env.CLAUDE_CONFIG_DIR || undefined,
     transcriptPath: typeof input.transcript_path === 'string' ? input.transcript_path : undefined

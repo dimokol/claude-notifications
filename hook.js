@@ -39,9 +39,11 @@ const { readTerminalNamesCache, lookupCustomName } = require('./lib/terminal-nam
 const { isExecutable, normalizeEditorHost, readEditorHost, safeCliName } = require('./lib/mac-code-cli');
 const { foreignHostApp } = require('./lib/mac-host-app');
 const { shouldSkipForHost } = require('./lib/host-optout');
-const { classifyStop } = require('./lib/stop-classifier');
+const { classifyStop, pendingMail } = require('./lib/stop-classifier');
+const { leftOpen } = require('./lib/close-check');
+const { peerGone } = require('./lib/peer-status');
 const { readTurnEntries } = require('./lib/transcript-turn');
-const { writeAttentionState, shouldNotifyTransition } = require('./lib/attention-state');
+const { readAttentionState, writeAttentionState, shouldNotifyTransition } = require('./lib/attention-state');
 
 // Process names we consider "the interactive shell hosting Claude". The
 // first ancestor matching one of these is recorded as signal.shellPid —
@@ -288,10 +290,22 @@ function findClaudePid(chain, configDir) {
   if (sessionId && (rawEvent === 'stop' || rawEvent === 'permissionrequest' || rawEvent === 'pretooluse')) {
     let next;
     if (rawEvent === 'stop') {
-      next = classifyStop(hookInput, transcriptPath ? readTurnEntries(transcriptPath) : []);
+      const entries = transcriptPath ? readTurnEntries(transcriptPath) : [];
+      const before = readAttentionState(sessionId);
+      const mail = pendingMail(entries, before && Array.isArray(before.mail) ? before.mail : []);
+      next = { openAsk: false, mail, ...classifyStop(hookInput, entries, { mail }) };
+      // Nobody is left to answer: it's his move.
+      if (next.reason === 'peer' && mail.every(m => peerGone(m.to))) {
+        next = { ...next, state: 'needs-you', reason: 'peer-gone', detail: `${mail[mail.length - 1].to} closed without answering` };
+      }
+      // "I'm finished" is a claim; check it before drawing the close mark.
+      if (next.state === 'done' && next.reason !== 'handoff' && transcriptPath) {
+        const left = await leftOpen(transcriptPath).catch(() => null);
+        if (left) next = { ...next, state: left.on === 'him' ? 'needs-you' : 'waiting', reason: left.on === 'him' ? 'left-open' : 'pr', detail: left.detail.slice(0, 120) };
+      }
     } else {
       next = question || toolName === 'AskUserQuestion'
-        ? { state: 'needs-you', reason: 'question', detail: question }
+        ? { state: 'needs-you', reason: 'question', detail: question, openAsk: false }
         : { state: 'needs-you', reason: 'permission', detail: toolName };
     }
     const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');

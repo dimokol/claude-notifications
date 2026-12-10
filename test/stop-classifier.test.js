@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { classifyStop, entryOrigin, asksUser, CLOSE_PHRASE } = require('../lib/stop-classifier');
+const { classifyStop, pendingMail, entryOrigin, asksUser, CLOSE_PHRASE } = require('../lib/stop-classifier');
 
 const human = (text = 'do the thing') => ({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: text } });
 const peerWake = () => ({ type: 'user', isMeta: true, origin: { kind: 'peer', from: 'agent-chat' }, message: { role: 'user', content: 'AGENT CHAT INBOX NOTIFICATION. ...' } });
@@ -55,9 +55,11 @@ test('post, peer reply, post again: waiting again', () => {
   assert.equal(r.state, 'waiting');
 });
 
-test('a post before the last human prompt does not count', () => {
-  const r = classifyStop(stop('Done here.'), [human('a'), post({ to: 'tr' }), human('b')]);
-  assert.equal(r.state, 'needs-you');
+test('mail older than his last prompt still counts when the previous stop saved it', () => {
+  const turn = [human('b')];
+  const mail = pendingMail(turn, [{ id: 't0', to: 'tr' }]);
+  const r = classifyStop(stop('Done here.'), turn, { mail });
+  assert.deepEqual(r, { state: 'waiting', reason: 'peer', detail: 'reply from tr' });
 });
 
 test('the close phrase means done, tolerant of curly apostrophe and case', () => {
@@ -99,7 +101,7 @@ test('entryOrigin legacy fallback: plain non-meta text is human, tags and meta a
 
 test('a question for him beats a running background task (he decided: ask beats wait)', () => {
   const r = classifyStop(stop('Lily requested changes on #183.\nHer major point needs your call.', { background_tasks: [{ description: 'Watch CI' }] }), []);
-  assert.deepEqual(r, { state: 'needs-you', reason: 'stop', detail: 'Her major point needs your call.' });
+  assert.deepEqual(r, { state: 'needs-you', reason: 'stop', detail: 'Her major point needs your call.', openAsk: true });
 });
 
 test('a question for him beats waiting on a peer', () => {
@@ -234,7 +236,7 @@ test('done endings: self-close, nothing open, safe to close, handoff', () => {
     'I handed off to a new tab, and this session closes when this turn ends.',
   ]) {
     assert.deepEqual(done(msg).state, 'done', msg);
-    assert.equal(done(msg).reason, 'done-phrase', msg);
+    assert.equal(done(msg).reason, /handed off/i.test(msg) ? 'handoff' : 'done-phrase', msg);
   }
 });
 
@@ -281,12 +283,19 @@ test('done endings: negations and plans are not done', () => {
     'Once the PR merges, nothing is left open.\nI will report back.',
     'There are open loops left.',
     'Nothing is left open on the server side, but the client still fails.\nI need to look at the client next.',
-  ]) assert.equal(done(msg).state, 'needs-you', msg);
+  ]) assert.notEqual(done(msg).state, 'done', msg);
 });
 
 test('done endings: background work and a pending peer still win', () => {
   assert.equal(classifyStop(stop('Nothing else is open.', { background_tasks: [{ description: 'x' }] }), []).state, 'waiting');
   assert.equal(classifyStop(stop('Nothing else is open.'), [human(), post({ room: 'r', from: 'me', to: 'p', message: 'hi' })]).state, 'waiting');
+});
+
+test('the close phrase with nothing open beats unanswered mail (a report, not a wait)', () => {
+  const entries = [human(), post({ to: 'harness-pc', message: 'Installed and running.' })];
+  assert.equal(classifyStop(stop(`I removed my worktree. Nothing is left for me to do here. ${CLOSE_PHRASE}.`), entries).state, 'done');
+  assert.notEqual(classifyStop(stop(`Once harness-pc confirms, ${CLOSE_PHRASE}.`), entries).state, 'done');
+  assert.equal(classifyStop(stop(`Done. ${CLOSE_PHRASE}.`, { background_tasks: [{ description: 'x' }] }), entries).state, 'waiting');
 });
 
 // A false close mark (2026-12-04): a peer's tab sweep woke a session whose
@@ -357,4 +366,144 @@ test('a plain closing status with the close phrase is still done', () => {
   ]) {
     assert.equal(classifyStop(stop(msg), [human(), said(msg)]).state, 'done', msg);
   }
+});
+
+// 2026-12-09: marks that mean what they say (docs: harness request "Tab icon states").
+const stopMark = () => ({ type: 'system', subtype: 'stop_hook_summary' });
+const result = (id, content, extra = {}) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content, ...extra }] } });
+const postAs = (id, to) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'mcp__agent-chat__post', input: { to } }] } });
+const inbox = (id) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: 'mcp__agent-chat__inbox', input: {} }] } });
+
+test('a question stays open across a peer or task wake-up', () => {
+  for (const wake of [peerWake(), taskWake()]) {
+    const turn = [human(), said('Built.\nShould I push?'), stopMark(), wake, said('Noted the reply.')];
+    const r = classifyStop(stop('Noted the reply.', { background_tasks: [{ description: 'x' }] }), turn);
+    assert.equal(r.state, 'needs-you');
+    assert.equal(r.openAsk, true);
+    assert.equal(r.detail, 'Should I push?');
+  }
+});
+
+test('his prompt or an answered AskUserQuestion closes the earlier question', () => {
+  const bg = { background_tasks: [{ description: 'x' }] };
+  assert.equal(classifyStop(stop('On it.', bg), [human(), said('Should I push?'), stopMark(), human('yes'), said('On it.')]).state, 'waiting');
+  const askTool = { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'q1', name: 'AskUserQuestion', input: {} }] } };
+  assert.equal(classifyStop(stop('On it.', bg), [human(), said('Should I push?'), stopMark(), askTool, result('q1', 'yes'), said('On it.')]).state, 'waiting');
+});
+
+test('narration before a wake-up that lands mid-turn is not an earlier question', () => {
+  const turn = [human(), said('Why did it fail?'), taskWake(), said('Fixed, tests pass.'), stopMark()];
+  assert.equal(classifyStop(stop('Fixed, tests pass.', { background_tasks: [{ description: 'x' }] }), turn).state, 'waiting');
+});
+
+test('pendingMail: only the addressee\'s reply, or a reply to that message, ends the wait', () => {
+  const sent = [human(), postAs('p1', 'PCDesk'), result('p1', '{"message_id":"m1"}')];
+  const read = (mail) => pendingMail([...sent, peerWake(), inbox('i1'), result('i1', JSON.stringify(mail))]).length;
+  assert.equal(pendingMail(sent).length, 1);
+  assert.equal(read([{ from: 'other', message_id: 'x' }]), 1);
+  assert.equal(read([{ from: 'PCDesk', message_id: 'x' }]), 0);
+  assert.equal(read([{ from: 'PCDesk-2', reply_to: 'm1' }]), 0);
+});
+
+test('pendingMail: a failed send is not waiting, an unreadable wake-up clears, replay is idempotent', () => {
+  assert.equal(pendingMail([human(), postAs('p1', 'x'), result('p1', 'Nothing was sent.', { is_error: true })]).length, 0);
+  assert.equal(pendingMail([human(), postAs('p1', 'x'), peerWake()]).length, 0);
+  const turn = [human(), postAs('p1', 'x'), result('p1', '{"message_id":"m"}')];
+  assert.deepEqual(pendingMail(turn, pendingMail(turn)).map(m => m.id), ['p1']);
+});
+
+test('an ending that waits on something else is quiet', () => {
+  for (const msg of [
+    'This session is still only waiting for the PC\'s report, which is queued until the PC is back on.',
+    'The full suite passes on the BE head. Waiting for Lily\'s automatic approval.',
+    'Still waiting on reviews.',
+    'CI is running. I\'ll merge as soon as she approves.',
+    'Typecheck passes. The tests are waiting for the machine load to drop.',
+    '**Open loop:** this session stays open until the orchestrator says #20 is merged. Nothing gets merged without your go.',
+  ]) assert.deepEqual([classifyStop(stop(msg), []).state, classifyStop(stop(msg), []).reason], ['waiting', 'said'], msg);
+});
+
+test('an ending that waits on him, or that we can\'t read, is needs-you', () => {
+  for (const msg of [
+    'I\'ll continue once you\'ve picked one.',
+    'Waiting for your review.',
+    'Waiting on CI. Tell me when the PC is on.',
+    'Both PRs are open in your Brave.',
+    'I put the handoff off and am waiting for your ok.',
+    'Should I push?\n\n' + 'Notes on the build.\n'.repeat(60) + 'Waiting for CI.',
+  ]) assert.equal(classifyStop(stop(msg), []).state, 'needs-you', msg);
+});
+
+test('his go in the past tense is not an ask', () => {
+  for (const msg of [
+    `ota-orchestrator merged it to dev at a6fa214 on your go.\n\nNo open loops on my side. ${CLOSE_PHRASE}.`,
+    `It also told me to close, but closing needs your ok, not a peer's.\n\n${CLOSE_PHRASE}.`,
+  ]) assert.equal(classifyStop(stop(msg), []).state, 'done', msg);
+  for (const msg of ['Merging waits on your go.', 'I\'ll commit the folder with your go.']) assert.equal(classifyStop(stop(msg), []).state, 'needs-you', msg);
+});
+
+test('a question to him mid-line, or a "reply X", beats a wait', () => {
+  const turn = [human(), postAs('p1', 'x')];
+  for (const msg of [
+    'Should I take them now, or wait until the dev domain exists? I\'d wait.',
+    'Do you want to tune the pace now? If yes, tell me how.',
+    'Or close a few idle tabs and reply "retry", and I\'ll open it.',
+    'Two options above. Reply 1 or 2.',
+  ]) assert.equal(classifyStop(stop(msg), turn).state, 'needs-you', msg);
+  for (const msg of ['The milestone has an owner: the session PCDesk opened on your pick.', 'Nothing is waiting on this session.']) {
+    assert.notEqual(classifyStop(stop(msg), []).openAsk, true, msg);
+    assert.notEqual(classifyStop(stop(msg), []).state, 'waiting', msg);
+  }
+});
+
+// Audit 2026-12-10: real endings a blind judge and he both read as "not on me".
+test('real ending: "The wait is on X ... I\'ll merge and tell you here" is waiting, not needs-you', () => {
+  const msg = 'Nothing from DeviceMailFix yet.\n\nThe wait is on DeviceMailFix confirming that the PC runs a release with `chat-cli.mjs`. When that arrives, I\'ll merge claude-setup PR #38 and tell you here.';
+  assert.equal(classifyStop(stop(msg), [human()]).state, 'waiting');
+});
+
+test('real ending: "all wait until X finishes and #34 merges" is waiting', () => {
+  const msg = 'It needs nothing more from me.\n\nThe rest is unchanged. The PC log study and Gaps 3 and 2 all wait until DeviceMailFix finishes and #34 merges.';
+  assert.equal(classifyStop(stop(msg), [human()]).state, 'waiting');
+});
+
+test('real ending: a peer that "will then ask for your go" is not this session asking', () => {
+  const msg = 'I told PCDesk the Mac and hub are done, but the PC is offline, so the message is queued. PCDesk will then ask for your go on the PC install in its tab.\n\nOnce the PC install is committed, I\'ll send its release id to the Mac session that merges claude-setup PR #38. That session is waiting for it.';
+  const r = classifyStop(stop(msg), [human(), post({ to: 'PCDesk', message: 'Mac done' })]);
+  assert.equal(r.state, 'waiting');
+});
+
+test('a spawned session that "asks your go before each commit" does not block the close', () => {
+  const msg = 'I opened a build session. Then it brings you a short plan to approve and asks your go before each commit. It will also show you the final wording.\n\nThe only open item is the Pixel. The build session tracks that.\n\n' + CLOSE_PHRASE + '.';
+  assert.equal(classifyStop(stop(msg), [human()]).state, 'done');
+});
+
+test('a handoff to a fresh tab is done, even with asks the successor will repeat or mail it inherits', () => {
+  for (const msg of [
+    'Handed off to a fresh tab, "Build grants". It will ask you the two open questions again.\n/Users/x/handoffs/a.md',
+    'I handed off to a fresh tab because this session\'s context got too large. PR #21 is open and waiting on review.\nHandoff file:\n/Users/x/handoffs/b.md',
+    'The new tab confirmed it started and takes over.\n1. **Smooth test.** Look relayed your go for it this morning, so you can see it before you pick a fix.\nThe handoff file:\n/Users/x/handoffs/c.md',
+    'I started one new session to handle both items. It needs your go before committing.\nThis tab closes when this reply ends.'
+  ]) {
+    const r = classifyStop(stop(msg), [human(), post({ to: 'ota-side', message: 'READY' })]);
+    assert.equal(r.state, 'done', msg);
+    assert.equal(r.reason, 'handoff', msg);
+  }
+});
+
+test('a handoff that is only promised is not done', () => {
+  const r = classifyStop(stop('I\'ll hand off to a fresh tab once you answer. Should I keep the worktree?'), [human()]);
+  assert.equal(r.state, 'needs-you');
+});
+
+test('"decide whether" at the end is an ask', () => {
+  const r = classifyStop(stop('Her session should say which account each profile uses. If one is Flarmio, decide whether it should be on her laptop at all.'), [human(), post({ to: 'harness-pc', message: 'x' })]);
+  assert.equal(r.state, 'needs-you');
+});
+
+test('a peer\'s handoff or a quoted one is not this tab handing off', () => {
+  for (const msg of [
+    'tire-v2-task15b handed off to a fresh session under the same name, so your answers still reach it.\n2. **Copy the page to the PC?** Rec: yes.',
+    'So sessions that ended differently get a warning. Examples: a handoff ("I handed off to a new tab..."). Should I widen it?'
+  ]) assert.equal(classifyStop(stop(msg), [human()]).state, 'needs-you', msg);
 });
