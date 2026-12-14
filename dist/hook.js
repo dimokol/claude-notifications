@@ -684,12 +684,22 @@ var require_code_build = __commonJS({
       }
       return fallback;
     }
-    function detectSessionHost2(chain) {
-      if (!Array.isArray(chain)) return "terminal";
-      const i = chain.findIndex((p) => p && typeof p.name === "string" && /^claude(\.exe)?$/i.test(p.name.replace(/^.*[/\\]/, "")));
+    var MAC_EXTENSION_HOST_RE = /^(Code|Code - Insiders|Cursor|VSCodium|Windsurf) Helper \(Plugin\)$/;
+    var LINUX_EXTENSION_HOST_RE = /^(code|code-insiders|codium|vscodium|cursor|windsurf)$/;
+    function isEditorExtensionHost(name) {
+      if (typeof name !== "string") return false;
+      const base = name.replace(/^.*[/\\]/, "");
+      return !!classifyBuild2(base) || MAC_EXTENSION_HOST_RE.test(base) || LINUX_EXTENSION_HOST_RE.test(base);
+    }
+    function detectSessionHost2(chain, env = {}) {
+      const isClaude = (p) => p && typeof p.name === "string" && /^claude(\.exe)?$/i.test(p.name.replace(/^.*[/\\]/, ""));
+      const list = Array.isArray(chain) ? chain : [];
+      const i = list.findIndex(isClaude);
+      const nested = i !== -1 && list.slice(i + 1).some(isClaude);
+      if (env && env.CLAUDE_CODE_ENTRYPOINT === "claude-vscode" && !nested) return "extension";
       if (i === -1) return "terminal";
-      const parent = chain[i + 1];
-      return parent && classifyBuild2(parent.name) ? "extension" : "terminal";
+      const parent = list[i + 1];
+      return parent && isEditorExtensionHost(parent.name) ? "extension" : "terminal";
     }
     module2.exports = {
       BUILDS,
@@ -1977,7 +1987,7 @@ function findClaudePid(chain, configDir) {
   const clickedPath = getClickedPath(workspaceRoot);
   const snap = processSnapshot();
   const chain = walkUp(snap, process.pid);
-  const sessionHost = detectSessionHost(chain);
+  const sessionHost = detectSessionHost(chain, process.env);
   const pids = chain.map((n) => n.pid);
   const pidNames = {};
   for (const node of chain) {
