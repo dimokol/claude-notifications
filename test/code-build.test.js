@@ -116,3 +116,86 @@ test('detectSessionHost returns terminal for empty or non-array input', () => {
   assert.strictEqual(detectSessionHost([]), 'terminal');
   assert.strictEqual(detectSessionHost(null), 'terminal');
 });
+
+// --- GitHub #14: macOS/Linux panel sessions and the entrypoint signal ---
+
+const MAC_HELPER = product =>
+  `/Applications/${product}.app/Contents/Frameworks/${product} Helper (Plugin).app/Contents/MacOS/${product} Helper (Plugin)`;
+const PANEL_CLAUDE = '/Users/u/.vscode/extensions/anthropic.claude-code-2.1.345-darwin-arm64/resources/native-binary/claude';
+
+test('detectSessionHost: macOS panel session (claude parented by the extension host helper) is extension', () => {
+  for (const product of ['Code', 'Code - Insiders', 'Cursor', 'VSCodium', 'Windsurf']) {
+    const chain = [node('node'), node('/bin/sh', 1), node(PANEL_CLAUDE, 2), node(MAC_HELPER(product), 3)];
+    assert.strictEqual(detectSessionHost(chain), 'extension', product);
+  }
+});
+
+test('detectSessionHost: macOS integrated-terminal session stays terminal', () => {
+  // Real chain captured on macOS: claude <- zsh <- Code Helper (pty host) <- Code.
+  const chain = [
+    node('node'), node('claude', 1), node('/bin/zsh', 2),
+    node('/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper', 3),
+    node('/Applications/Visual Studio Code.app/Contents/MacOS/Code', 4)
+  ];
+  assert.strictEqual(detectSessionHost(chain), 'terminal');
+});
+
+test('detectSessionHost: a non-editor plugin helper is not an editor', () => {
+  const chain = [node('node'), node('claude', 1), node(MAC_HELPER('Brave Browser'), 2)];
+  assert.strictEqual(detectSessionHost(chain), 'terminal');
+});
+
+test('detectSessionHost: Linux panel session (claude parented by the editor binary) is extension', () => {
+  for (const bin of ['code', 'code-insiders', 'codium', 'cursor', 'windsurf', '/usr/share/code/code']) {
+    const chain = [node('node'), node('claude', 1), node(bin, 2)];
+    assert.strictEqual(detectSessionHost(chain), 'extension', bin);
+  }
+});
+
+test('detectSessionHost: CLAUDE_CODE_ENTRYPOINT=claude-vscode means extension whatever the chain', () => {
+  const env = { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' };
+  // claudeCode.claudeProcessWrapper puts a wrapper between the editor and claude.
+  const wrapped = [node('node'), node('claude', 1), node('/usr/local/bin/my-wrapper', 2), node(MAC_HELPER('Code'), 3)];
+  assert.strictEqual(detectSessionHost(wrapped, env), 'extension');
+  assert.strictEqual(detectSessionHost([], env), 'extension');
+  assert.strictEqual(detectSessionHost(null, env), 'extension');
+});
+
+test('detectSessionHost: other entrypoints leave the decision to the chain', () => {
+  const shellChain = [node('node'), node('claude', 1), node('/bin/zsh', 2), node(MAC_HELPER('Code'), 3)];
+  const panelChain = [node('node'), node('claude', 1), node(MAC_HELPER('Code'), 2)];
+  for (const value of ['cli', 'sdk-ts', 'claude-desktop', '', undefined]) {
+    const env = { CLAUDE_CODE_ENTRYPOINT: value };
+    assert.strictEqual(detectSessionHost(shellChain, env), 'terminal', String(value));
+    assert.strictEqual(detectSessionHost(panelChain, env), 'extension', String(value));
+  }
+});
+
+test('detectSessionHost never reads process.env implicitly', () => {
+  const saved = process.env.CLAUDE_CODE_ENTRYPOINT;
+  process.env.CLAUDE_CODE_ENTRYPOINT = 'claude-vscode';
+  try {
+    assert.strictEqual(detectSessionHost([node('node'), node('claude', 1), node('/bin/zsh', 2)]), 'terminal');
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CODE_ENTRYPOINT;
+    else process.env.CLAUDE_CODE_ENTRYPOINT = saved;
+  }
+});
+
+test('macOS/Linux editor names do not change the Windows build mapping', () => {
+  // classifyBuild feeds the Windows toast launch scheme; it must stay .exe-only.
+  assert.strictEqual(classifyBuild(MAC_HELPER('Code')), null);
+  assert.strictEqual(classifyBuild('code'), null);
+  assert.strictEqual(schemeForBinaryName(MAC_HELPER('Code - Insiders')), 'vscode');
+});
+
+test('detectSessionHost: a claude nested under another claude ignores the inherited entrypoint', () => {
+  // `claude -p` run by a panel session's Bash tool inherits claude-vscode but
+  // is not the panel session; the chain decides (as before #14).
+  const env = { CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' };
+  const nested = [
+    node('node'), node('claude', 1), node('/bin/zsh', 2),
+    node(PANEL_CLAUDE, 3), node(MAC_HELPER('Code'), 4)
+  ];
+  assert.strictEqual(detectSessionHost(nested, env), 'terminal');
+});
