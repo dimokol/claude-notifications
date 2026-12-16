@@ -259,7 +259,7 @@ function findClaudePid(chain, configDir) {
 
   const snap = processSnapshot();
   const chain = walkUp(snap, process.pid);
-  const sessionHost = detectSessionHost(chain);
+  const sessionHost = detectSessionHost(chain, process.env);
   const pids = chain.map(n => n.pid);
   const pidNames = {};
   for (const node of chain) {

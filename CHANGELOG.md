@@ -12,6 +12,11 @@
 - **Waits on other sessions show no mark.** "The wait is on X", "all wait until X finishes" and "I'll merge it and tell you here" count as waiting, and another session's future ask ("PCDesk will then ask for your go") no longer reads as this tab asking. "Decide whether ..." now reads as an ask.
 - **An offer to close with nothing open is done even with unanswered mail.** Mail sent before it was a report, not a wait.
 
+## [3.10.1] - 2026-12-15
+
+### Fixed
+- **macOS: clicking a banner opens the session's Claude panel ([#14](https://github.com/dimokol/claude-notifications/issues/14)).** A session in the Claude Code VS Code extension panel was taken for a terminal session, because the hook only recognised the Windows editor process names. The click focused an unrelated integrated terminal instead. The hook now reads `CLAUDE_CODE_ENTRYPOINT=claude-vscode`, which the Claude Code extension sets on the `claude` it starts, and the process check also knows the macOS extension host (`Code Helper (Plugin)` and its Insiders, Cursor, VSCodium and Windsurf forms) and the Linux editor binaries. A `claude` started by another `claude` ignores the inherited variable. Thanks @ig-martinez for the report and the log.
+
 ## [3.10.0] - 2026-12-06
 
 ### Added
