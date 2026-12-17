@@ -44,6 +44,7 @@ const { leftOpen } = require('./lib/close-check');
 const { peerGone } = require('./lib/peer-status');
 const { readTurnEntries } = require('./lib/transcript-turn');
 const { readAttentionState, writeAttentionState, shouldNotifyTransition } = require('./lib/attention-state');
+const { logTransition } = require('./lib/attention-log');
 
 // Process names we consider "the interactive shell hosting Claude". The
 // first ancestor matching one of these is recorded as signal.shellPid —
@@ -309,14 +310,21 @@ function findClaudePid(chain, configDir) {
         : { state: 'needs-you', reason: 'permission', detail: toolName };
     }
     const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+    const cwd = typeof hookInput.cwd === 'string' ? hookInput.cwd : projectDir;
     const res = writeAttentionState(sessionId, {
       ...next,
-      cwd: typeof hookInput.cwd === 'string' ? hookInput.cwd : projectDir,
+      cwd,
       configDir,
       claudePid: findClaudePid(chain, configDir),
       shellPid,
       transcriptPath
     }, { now: hookStartedAt });
+    if (res.written) {
+      logTransition({
+        sessionId, previous: res.previous, next, event: hookEventName, cwd, transcriptPath,
+        lastMessage: rawEvent === 'stop' ? hookInput.last_assistant_message : '', now: hookStartedAt
+      });
+    }
     const stale = !res.written && res.previous && Date.parse(res.previous.updatedAt) > hookStartedAt;
     if (stale || !shouldNotifyTransition(res.previous, next)) {
       try {

@@ -8,6 +8,7 @@ const path = require('path');
 const { getStateDir } = require('./lib/state-paths');
 const { advanceOnPrompt } = require('./lib/stage-dedup');
 const { writeAttentionState } = require('./lib/attention-state');
+const { logTransition } = require('./lib/attention-log');
 const { shouldSkipForHost } = require('./lib/host-optout');
 
 (() => {
@@ -49,12 +50,17 @@ const { shouldSkipForHost } = require('./lib/host-optout');
   // permission event (this hook is synchronous, so no process walk here).
   // Must print nothing: UserPromptSubmit stdout is injected into the model's
   // context.
-  writeAttentionState(sessionId, {
-    state: 'working',
-    reason: 'prompt',
+  const cwd = typeof input.cwd === 'string' ? input.cwd : projectDir;
+  const transcriptPath = typeof input.transcript_path === 'string' ? input.transcript_path : undefined;
+  const next = { state: 'working', reason: 'prompt' };
+  const res = writeAttentionState(sessionId, {
+    ...next,
     openAsk: fromHim ? false : undefined,
-    cwd: typeof input.cwd === 'string' ? input.cwd : projectDir,
+    cwd,
     configDir: process.env.CLAUDE_CONFIG_DIR || undefined,
-    transcriptPath: typeof input.transcript_path === 'string' ? input.transcript_path : undefined
+    transcriptPath
   }, { now: startedAt });
+  if (res.written) {
+    logTransition({ sessionId, previous: res.previous, next, event: 'UserPromptSubmit', cwd, transcriptPath, now: startedAt });
+  }
 })();
