@@ -38,6 +38,7 @@ repo root
 │   ├── mac-code-cli.js       # Resolve the current macOS editor's CLI and persist per-workspace host metadata for banner clicks.
 │   ├── mac-host-app.js       # Which .app hosts the session (from the PID chain); non-editor hosts get an `open -a` banner click instead of the workspace.
 │   ├── close-check.js        # After a close phrase: did the session leave edits, commits, worktrees or PRs open?
+│   ├── attention-log.js      # Appends a line to ~/.claude-shared/session-attention/log.jsonl per tab-mark change (2 MB rotation). Audit: scripts/attention-audit.js.
 │   ├── peer-status.js        # Asks agent-chat's CLI whether the peer a session waits on has closed.
 │   ├── hook-input.js         # Pure hook-stdin classification: notification_type semantics + AskUserQuestion question extraction.
 │   ├── terminal-names.js     # User-renamed-tab detection + pid→name cache (extension writes, hook.js reads for banner labels).

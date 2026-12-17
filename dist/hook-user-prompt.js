@@ -340,6 +340,116 @@ var require_attention_state = __commonJS({
   }
 });
 
+// lib/attention-log.js
+var require_attention_log = __commonJS({
+  "lib/attention-log.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var path2 = require("path");
+    var { getAttentionDir } = require_attention_state();
+    var MAX_BYTES = 2 * 1024 * 1024;
+    var TAIL_CHARS = 300;
+    var TITLE_CHARS = 80;
+    var SCAN_BYTES = 256 * 1024;
+    function getLogPath() {
+      return path2.join(getAttentionDir(), "log.jsonl");
+    }
+    function readChunk(file, fromEnd) {
+      let fd;
+      try {
+        fd = fs2.openSync(file, "r");
+        const size = fs2.fstatSync(fd).size;
+        const len = Math.min(size, SCAN_BYTES);
+        const buf = Buffer.alloc(len);
+        fs2.readSync(fd, buf, 0, len, fromEnd ? size - len : 0);
+        return buf.toString("utf8");
+      } catch (_) {
+        return "";
+      } finally {
+        if (fd !== void 0) try {
+          fs2.closeSync(fd);
+        } catch (_) {
+        }
+      }
+    }
+    function parseLines(text) {
+      const out = [];
+      for (const line of text.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          out.push(JSON.parse(line));
+        } catch (_) {
+        }
+      }
+      return out;
+    }
+    function promptText(content) {
+      if (typeof content === "string") return content;
+      if (!Array.isArray(content)) return "";
+      const block = content.find((b) => b && b.type === "text" && typeof b.text === "string");
+      return block ? block.text : "";
+    }
+    function shorten(text, max) {
+      const one = text.replace(/\s+/g, " ").trim();
+      return one.length > max ? one.slice(0, max - 1) + "\u2026" : one;
+    }
+    function sessionTitle(transcriptPath) {
+      if (typeof transcriptPath !== "string" || !transcriptPath) return "";
+      const tail = parseLines(readChunk(transcriptPath, true));
+      for (let i = tail.length - 1; i >= 0; i--) {
+        const o = tail[i];
+        if (o && o.type === "custom-title" && typeof o.customTitle === "string" && o.customTitle.trim()) {
+          return shorten(o.customTitle, TITLE_CHARS);
+        }
+      }
+      for (const o of parseLines(readChunk(transcriptPath, false))) {
+        if (!o || o.type !== "user" || o.isMeta || o.isSidechain || !o.message) continue;
+        const text = promptText(o.message.content).trim();
+        if (!text || text.startsWith("<")) continue;
+        return shorten(text.split("\n")[0], TITLE_CHARS);
+      }
+      return "";
+    }
+    function tailOf(msg) {
+      if (typeof msg !== "string" || !msg) return "";
+      return msg.length > TAIL_CHARS ? msg.slice(-TAIL_CHARS) : msg;
+    }
+    function markChanged(previous, next) {
+      if (!next) return false;
+      if (!previous) return true;
+      return previous.state !== next.state || previous.reason !== next.reason;
+    }
+    function logTransition2({ sessionId, previous, next, event, cwd, transcriptPath, lastMessage, now = Date.now(), maxBytes = MAX_BYTES }) {
+      try {
+        if (!sessionId || !markChanged(previous, next)) return false;
+        const entry = {
+          ts: new Date(now).toISOString(),
+          sessionId,
+          title: sessionTitle(transcriptPath),
+          project: cwd || "",
+          event: event || "",
+          from: previous ? `${previous.state}/${previous.reason || ""}` : "",
+          to: `${next.state}/${next.reason || ""}`,
+          state: next.state,
+          reason: next.reason || "",
+          detail: next.detail || "",
+          tail: tailOf(lastMessage)
+        };
+        const file = getLogPath();
+        fs2.mkdirSync(path2.dirname(file), { recursive: true });
+        try {
+          if (fs2.statSync(file).size >= maxBytes) fs2.renameSync(file, path2.join(path2.dirname(file), "log.1.jsonl"));
+        } catch (_) {
+        }
+        fs2.appendFileSync(file, JSON.stringify(entry) + "\n");
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+    module2.exports = { getLogPath, sessionTitle, markChanged, logTransition: logTransition2, MAX_BYTES, TAIL_CHARS };
+  }
+});
+
 // lib/host-optout.js
 var require_host_optout = __commonJS({
   "lib/host-optout.js"(exports2, module2) {
@@ -364,6 +474,7 @@ var path = require("path");
 var { getStateDir } = require_state_paths();
 var { advanceOnPrompt } = require_stage_dedup();
 var { writeAttentionState } = require_attention_state();
+var { logTransition } = require_attention_log();
 var { shouldSkipForHost } = require_host_optout();
 (() => {
   if (shouldSkipForHost(process.env)) process.exit(0);
@@ -391,12 +502,17 @@ var { shouldSkipForHost } = require_host_optout();
   fs.mkdirSync(getStateDir(workspaceRoot), { recursive: true });
   advanceOnPrompt(workspaceRoot, sessionId);
   const fromHim = !/^\s*(AGENT CHAT INBOX NOTIFICATION|Another Claude session sent a message|<(task-notification|cross-session-message|system-reminder)\b)/.test(typeof input.prompt === "string" ? input.prompt : "");
-  writeAttentionState(sessionId, {
-    state: "working",
-    reason: "prompt",
+  const cwd = typeof input.cwd === "string" ? input.cwd : projectDir;
+  const transcriptPath = typeof input.transcript_path === "string" ? input.transcript_path : void 0;
+  const next = { state: "working", reason: "prompt" };
+  const res = writeAttentionState(sessionId, {
+    ...next,
     openAsk: fromHim ? false : void 0,
-    cwd: typeof input.cwd === "string" ? input.cwd : projectDir,
+    cwd,
     configDir: process.env.CLAUDE_CONFIG_DIR || void 0,
-    transcriptPath: typeof input.transcript_path === "string" ? input.transcript_path : void 0
+    transcriptPath
   }, { now: startedAt });
+  if (res.written) {
+    logTransition({ sessionId, previous: res.previous, next, event: "UserPromptSubmit", cwd, transcriptPath, now: startedAt });
+  }
 })();
