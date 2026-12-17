@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- **A history of tab marks.** Each time a session's mark changes, the hooks add one line to `~/.claude-shared/session-attention/log.jsonl`: time, session title, project, old and new state, reason, and the end of the last message. It stays on your machine and rotates at 2 MB.
+
 ### Changed
 - **The session state means what it says.** An unanswered question keeps a session on "needs you" when a background task or another agent wakes it. Agent-chat mail still waiting for an answer counts as waiting even after you type another prompt, and so does an ending like "waiting for CI". If the agent it waits on has closed, it needs you.
 - **"Done" is checked.** A session that says it's finished is only marked done when none of its own edits are uncommitted, its commits are pushed, its worktrees are gone and its PRs are closed. A PR waiting on review or CI shows as waiting.
