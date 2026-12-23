@@ -1197,7 +1197,7 @@ var require_stop_classifier = __commonJS({
     var ASK_PHRASE_RAW = /\byour (go|call|pick|answer|answers|decision|input|review)\b|\bneeds? your\b|\bwaiting (on|for) you\b|\b(questions?|decisions?) for you\b|\bopen questions?\b|\b(q\d+|questions?)\b[^.]*\bstill open\b/i;
     var ASK_INSTRUCTION = /\bdecide (whether|which|if)\b|\b(tell|ping|message) me (when|once|whether|which|["'“*])|\breply (with )?([*_]*["'“](?!ok\b)|\d)|^(?:[-*\d.)\s]*)(say|answer) [*_]*["'“]|\bwait(s|ing)? on you\b|\bneeds? you to\b/i;
     var ASK_SENTENCE = /\b(should (i|we)|shall (i|we)|do you|did you|are you|have you|want me|can (i|you)|could (i|you)|would you|may i)\b[^.?!]*\?/i;
-    var NOT_ASK = /\b(merged|pushed|committed|released|closed|cleared|installed|posted|sent|deleted|removed|shipped|deployed|done|started)\b[^.?!;]*?\b(on|with|after) your (go|ok|call|answers?)\b|\b(nothing|never|not|won't|don't|isn't|no)\b[^.?!;]*\bwithout your (go|ok)\b|\bclosing needs your ok\b/gi;
+    var NOT_ASK = /\b(merged|pushed|committed|released|closed|cleared|installed|posted|sent|deleted|removed|shipped|deployed|done|started)\b[^.?!;]*?\b(on|with|after) your (go|ok|call|answers?)\b|\b(nothing|never|not|won't|don't|isn't|no)\b[^.?!;]*\bwithout your (go|ok)\b|\bclosing needs your ok\b|(?<!\b(?:once|until|till|when|if|after|before|unless|as soon as) )\b(i|we)('ve got| already have| have| got) your (go|ok)\b|\byou gave (me )?your (go|ok)\b/gi;
     var THIRD_PARTY_ASK = /\b(?!(?:i|we)\b)[a-z][\w-]*('ll| will)( then| also| still)? (ask|need|bring|show|want)s?\b[^.?!]*|\bthen (?!(?:i|we)\b)[a-z][\w-]* (asks|brings|shows|needs|wants)\b[^.?!]*/gi;
     var ASK_PHRASE = { test: (line) => {
       const past = line.replace(NOT_ASK, "").replace(THIRD_PARTY_ASK, "");
@@ -1218,6 +1218,9 @@ var require_stop_classifier = __commonJS({
     var STARTED_SUCCESSOR = /\b(i )?(started|opened|spawned) (one |a )?(new|fresh) (session|tab)\b|\bhandoff file\b/;
     var DONE_PHRASE = /\bnothing (else )?(is )?(left )?(open|pending)\b|\bno open loops?\b|\bsafe to close\b|\bhanded off to a (fresh|new) tab\b/;
     var NOT_YET = /\b(once|when|after|until|as soon as|if|but|except|unless|not|never|no longer)\b|n't safe/;
+    var CLOSING_NOW = /^closing (this (tab|session) )?now[.!]?$|\b(this|the) (tab|session) (closes|is closing) now[.!]?$/;
+    var NOT_NEEDED = /^(nothing|no action)( else| more)?( is|'s)? (needed|required) from you( (right )?now| yet| here| at the moment| for now)?[.!]?$|^(you don't|you do not) need to do anything( else)?( (right )?now| yet| here| at the moment| for now)?[.!]?$|^i (don't|do not) need anything( else)? from you( (right )?now| yet| here| at the moment| for now)?[.!]?$/;
+    var GO_MENTION = /\bi('ll| will)\b[^.?!]*\bask (you )?for your (go|ok)\b|\bwaits? (on|for) your (go|ok) and\b/gi;
     var DONE_BLOCKER = /\bfor you to decide\b|\bdecide:|\bone ask\b|\bup to you\b|\bwaiting for your\b|\bstill needs? your\b|\bneeds? you\b|\byou('ll| will)? (still )?(need|have) to\b/;
     var CONDITIONAL = /\b(once|when|after|until|unless|as soon as|if)\b/;
     var PATH_LINE = /^[`'"]?(\/|~\/|file:\/\/)\S*[`'"]?$/;
@@ -1332,6 +1335,15 @@ var require_stop_classifier = __commonJS({
       }
       return "";
     }
+    function notNeededLine(msg) {
+      const lines = stripNoise(msg).split("\n").map((l) => l.trim()).filter((l) => l && !PATH_LINE.test(l));
+      for (const line of lines.slice(-2)) {
+        if (/^([-*]|\d+[.)])\s/.test(line)) continue;
+        const hit = line.split(/(?<=[.!?])\s+/).find((s) => NOT_NEEDED.test(normalize(s).replace(/\*/g, "")));
+        if (hit) return hit;
+      }
+      return "";
+    }
     function doneLine(msg) {
       if (typeof msg !== "string" || !msg) return "";
       const text = stripNoise(msg);
@@ -1341,7 +1353,7 @@ var require_stop_classifier = __commonJS({
         for (const sentence of normalize(line).split(/(?<=[.!?:;])\s+/)) {
           const self = SELF_CLOSE.test(sentence);
           const rest = sentence.replace(SELF_CLOSE, "closes");
-          if ((self || DONE_PHRASE.test(rest)) && !NOT_YET.test(rest)) return line;
+          if ((self || CLOSING_NOW.test(sentence) || DONE_PHRASE.test(rest)) && !NOT_YET.test(rest)) return line;
         }
       }
       return "";
@@ -1439,7 +1451,8 @@ var require_stop_classifier = __commonJS({
       const turn = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
       const handoff = handoffLine(msg);
       if (handoff) return { state: "done", reason: "handoff", detail: cap(handoff) };
-      const ask = askLine(msg) || earlierAsk(msg, turn);
+      const notNeeded = notNeededLine(msg);
+      const ask = askLine(notNeeded ? msg.replace(GO_MENTION, "") : msg) || earlierAsk(msg, turn);
       if (ask) return { state: "needs-you", reason: "stop", detail: cap(ask), openAsk: true };
       const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
       const crons = Array.isArray(p.session_crons) ? p.session_crons : [];
@@ -1463,7 +1476,7 @@ var require_stop_classifier = __commonJS({
         if (open) return { state: "needs-you", reason: "stop", detail: cap(open) };
         return { state: "done", reason: closing ? "close-phrase" : "done-phrase", detail: cap(finished) };
       }
-      const wait = msg ? waitLine(msg) : "";
+      const wait = notNeeded || (msg ? waitLine(msg) : "");
       if (wait) return { state: "waiting", reason: "said", detail: cap(wait) };
       return { state: "needs-you", reason: "stop", detail: firstLine(msg) };
     }
