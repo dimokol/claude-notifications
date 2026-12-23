@@ -9,13 +9,13 @@
 // last assistant text before it; background_tasks is APPROXIMATED as launches
 // ("launched successfully" / "running in background" tool results) without a
 // <task-notification> for their tool-use id yet. In production the real
-// payload carries background_tasks, so rule 1 is only estimated here; rules
-// 2-4 run on exactly what the hook will see.
+// payload carries background_tasks, so waits on them are only estimated here.
+// Stops from before 2026-12-23 have no status line and show as undeclared.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { classifyStop, asksUser } = require('../lib/stop-classifier');
+const { classifyStop } = require('../lib/stop-classifier');
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -80,13 +80,7 @@ function replayFile(file) {
         session_crons: []
       };
       const r = classifyStop(payload, entries);
-      // Label questions that won over a wait, so their samples can be checked.
-      let label = `${r.state} / ${r.reason}`;
-      if (r.state === 'needs-you' && asksUser(lastText)) {
-        const silent = classifyStop({ ...payload, last_assistant_message: '' }, entries);
-        if (silent.state === 'waiting') label = `needs-you / asked while waiting (${silent.reason})`;
-      }
-      out.push({ file, ts: o.timestamp, msg: lastText, label, ...r });
+      out.push({ file, ts: o.timestamp, msg: lastText, label: `${r.state} / ${r.reason}`, ...r });
       continue;
     }
     entries.push(o);
@@ -113,7 +107,7 @@ for (const [k, rows] of byKey) {
   console.log(`\n## ${k}: ${Math.min(samples, rows.length)} random samples`);
   const pick = [...rows].sort(() => rand() - 0.5).slice(0, samples);
   for (const r of pick) {
-    const shown = k.includes('asked') ? r.detail : (r.msg.split('\n').find(l => l.trim()) || '(no text)');
+    const shown = r.state === 'needs-you' ? r.detail : (r.msg.split('\n').find(l => l.trim()) || '(no text)');
     const first = shown.trim().slice(0, 110);
     const proj = path.basename(path.dirname(r.file)).replace(/^-Users-dimokol-Documents-/, '').slice(0, 28);
     console.log(`- [${proj}] ${first}${r.reason === 'background' || r.reason === 'peer' ? `   (${r.detail})` : ''}`);

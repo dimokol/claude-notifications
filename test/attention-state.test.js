@@ -41,7 +41,7 @@ test('a write older than the file is dropped (async hook finishing late)', () =>
 
 test('returns the previous state', () => {
   writeAttentionState('s-4', { state: 'working', reason: 'prompt' }, { now: 1 });
-  const r = writeAttentionState('s-4', { state: 'done', reason: 'close-phrase' }, { now: 2 });
+  const r = writeAttentionState('s-4', { state: 'done', reason: 'declared' }, { now: 2 });
   assert.equal(r.previous.state, 'working');
 });
 
@@ -55,7 +55,7 @@ test('unsafe or empty session ids are refused', () => {
 test('notify only on entering needs-you or done', () => {
   const s = (state, reason) => ({ state, reason });
   assert.equal(shouldNotifyTransition(s('working', 'prompt'), s('needs-you', 'stop')), true);
-  assert.equal(shouldNotifyTransition(s('working', 'prompt'), s('done', 'close-phrase')), true);
+  assert.equal(shouldNotifyTransition(s('working', 'prompt'), s('done', 'declared')), true);
   assert.equal(shouldNotifyTransition(s('working', 'prompt'), s('waiting', 'background')), false);
   assert.equal(shouldNotifyTransition(null, s('needs-you', 'stop')), true);
   assert.equal(shouldNotifyTransition(s('waiting', 'background'), s('needs-you', 'stop')), true);
@@ -65,8 +65,8 @@ test('notify only on entering needs-you or done', () => {
 test('a repeated Stop-derived state (wake-up turns with no prompt between) stays silent', () => {
   const s = (state, reason) => ({ state, reason });
   assert.equal(shouldNotifyTransition(s('needs-you', 'stop'), s('needs-you', 'stop')), false);
-  assert.equal(shouldNotifyTransition(s('done', 'close-phrase'), s('done', 'close-phrase')), false);
-  assert.equal(shouldNotifyTransition(s('needs-you', 'stop'), s('done', 'close-phrase')), true);
+  assert.equal(shouldNotifyTransition(s('done', 'declared'), s('done', 'declared')), false);
+  assert.equal(shouldNotifyTransition(s('needs-you', 'stop'), s('done', 'declared')), true);
 });
 
 test('permission and question repeats are left to stage dedup (back-to-back questions must notify)', () => {
@@ -83,7 +83,7 @@ test('openAsk and mail stick until a writer sets them again', () => {
   writeAttentionState('s-sticky', { state: 'working', reason: 'prompt', openAsk: false }, { now: 3 });
   assert.equal('openAsk' in read(), false);
   assert.equal(read().mail.length, 1);
-  writeAttentionState('s-sticky', { state: 'done', reason: 'close-phrase', mail: [] }, { now: 4 });
+  writeAttentionState('s-sticky', { state: 'done', reason: 'declared', mail: [] }, { now: 4 });
   assert.equal('mail' in read(), false);
 });
 

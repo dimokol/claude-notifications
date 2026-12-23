@@ -1,45 +1,34 @@
 #!/usr/bin/env node
-// scripts/attention-audit.js — list tab marks from the attention log that look
-// wrong. Reports only; classifier changes go to Dimokritos one at a time, with
+// scripts/attention-audit.js — list tab marks from the attention log worth a
+// look. Reports only; classifier changes go to Dimokritos one at a time, with
 // these lines as evidence.
 //
 //   node scripts/attention-audit.js [--since 7d] [--log FILE]
 //
 // Reads ~/.claude-shared/session-attention/log.jsonl and log.1.jsonl (written
-// by lib/attention-log.js). Suspects, first match wins per line:
-//   needs-you/stop whose message announces closing,
-//   needs-you/stop whose message says it waits on a peer, PR, CI or session,
-//   needs-you/stop whose message asks nothing (a question carried over from
-//     an earlier stop is intended, so those are skipped),
-//   waiting/* or done/* whose message asks him something.
+// by lib/attention-log.js). Groups:
+//   undeclared: the reply had no status line,
+//   raised: it said waiting or done, but something was left for him,
+//   stale: it waited two hours on something that couldn't wake it,
+//   quiet-question: waiting or done with a question near the end that the
+//     safety check let through. This is where a lost question would show up.
 
 const fs = require('fs');
 const path = require('path');
 const { getAttentionDir } = require('../lib/attention-state');
-const { asksUser } = require('../lib/stop-classifier');
-
-const CLOSING = /\b(clos(e|es|ing)|end(s|ing)?) (this|the|my) (session|tab)\b|\bclosing (now|it|up)\b|\bsigning off\b|\bspawn-session close\b/i;
-const WAITS_ELSEWHERE = /\bwait(s|ing)? (on|for) (the |a |an |its |my |this )?(peer|pr\b|pull request|ci\b|checks?\b|review|build|deploy|merge|other session|another session|session|agent|reply|answer from|[a-z]+'s (reply|answer|review))|\b(once|when|after|until) (ci|the (build|checks?|pr|deploy|review|peer|other session))\b/i;
+const { parseStatus } = require('../lib/declared-status');
 
 const GROUPS = [
-  { key: 'closing', title: 'needs-you, but the message announces closing' },
-  { key: 'elsewhere', title: 'needs-you, but it waits on a peer, PR, CI or another session' },
-  { key: 'no-ask', title: 'needs-you, but the message asks nothing' },
-  { key: 'quiet-ask', title: 'waiting/done, but the message asks him something' }
+  { key: 'undeclared', title: 'needs-you, because the reply has no status line' },
+  { key: 'raised', title: 'said waiting or done, raised to needs-you' },
+  { key: 'stale', title: 'waited two hours with nothing to wake it' },
+  { key: 'quiet-question', title: 'waiting/done, with a question near the end' }
 ];
 
 function suspectOf(e) {
-  const tail = typeof e.tail === 'string' ? e.tail : '';
-  if (!tail) return null; // only Stop lines carry the message
-  if (e.state === 'needs-you' && e.reason === 'stop') {
-    if (CLOSING.test(tail)) return 'closing';
-    if (WAITS_ELSEWHERE.test(tail)) return 'elsewhere';
-    const carried = e.detail && !tail.includes(e.detail);
-    if (!carried && !asksUser(tail)) return 'no-ask';
-    return null;
-  }
-  if ((e.state === 'waiting' || e.state === 'done') && asksUser(tail)) return 'quiet-ask';
-  return null;
+  if (['undeclared', 'raised', 'stale'].includes(e.reason)) return e.reason;
+  if (e.state !== 'waiting' && e.state !== 'done') return null;
+  return /\?(\s|[*_)"'`\u201d]|$)/.test(parseStatus(e.tail).body) ? 'quiet-question' : null;
 }
 
 function readLog(files) {
@@ -82,7 +71,7 @@ function oneLine(s, max) {
 function format({ groups, scanned }) {
   const lines = [];
   const total = GROUPS.reduce((n, g) => n + groups[g.key].length, 0);
-  lines.push(`${scanned} mark changes read, ${total} look wrong.`);
+  lines.push(`${scanned} mark changes read, ${total} to look at.`);
   for (const g of GROUPS) {
     const list = groups[g.key];
     if (!list.length) continue;
