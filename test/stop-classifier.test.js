@@ -507,3 +507,62 @@ test('a peer\'s handoff or a quoted one is not this tab handing off', () => {
     'So sessions that ended differently get a warning. Examples: a handoff ("I handed off to a new tab..."). Should I widen it?'
   ]) assert.equal(classifyStop(stop(msg), [human()]).state, 'needs-you', msg);
 });
+
+// Wrong "!" marks he reported on 2026-12-23 ("I'm not needed here, why is the
+// ! still here"). Real endings, shortened.
+const NOT_NEEDED_ENDINGS = [
+  // NutriBox e-shop, 10:49 and 08:25
+  'I told the coordinator the PRs wait on your go and offered to do them myself if it prefers. No reply yet.\n\nNext, I\'ll fix whatever Lily finds. Neither PR merges until you\'ve tested by hand and said go.\n\nNothing needed from you right now.',
+  'You don\'t need to do anything yet. When the suite finishes I\'ll send the result and ask for your go to commit, push and open the PR.',
+  // NutriBox portions and coordinator, 10:53 and 10:51
+  'Test list: /x/portions.md\n\nI don\'t need anything from you right now. Keep this tab open: the coordinator will send me anything Lily finds, and I\'ll fix it here.',
+  'When the PRs are ready, I\'ll combine all the branches.\n\nYou don\'t need to do anything now. Lily\'s reviews and the tabs\' replies come back to me here.',
+  'Nothing is needed from you yet.',
+];
+test('an ending that says nothing is needed from him is waiting, not needs-you', () => {
+  for (const msg of NOT_NEEDED_ENDINGS) {
+    const r = classifyStop(stop(msg), [human()]);
+    assert.equal(`${r.state}/${r.reason}`, 'waiting/said', msg);
+  }
+});
+
+test('"nothing needed" does not hide a real ask', () => {
+  for (const msg of [
+    'Should I merge #57 first?\n\nNothing else is needed from you right now.',
+    'Reply "rec" for yes to both.\n\nNothing else needed from you right now.',
+    '**Still waiting for your go, in this order**\n1. Merge #57.\n2. Install it.\n\nNothing is needed from you right now.',
+    'Pushing it needs your go.\n\nNothing else is needed from you.',
+    'Still yours to decide:\n1. Merge PR #49, the Mac check?\n2. The slots PR: you pick before it merges. Nothing needed from you yet.\n3. The three changes: I recommend deciding later.',
+    'Nothing is needed from you until the build ends, then approve the prompt.',
+    'Nothing needed from you except the PC password.',
+  ]) assert.equal(classifyStop(stop(msg), [human()]).state, 'needs-you', msg);
+});
+
+test('"nothing needed" keeps an earlier unanswered question up', () => {
+  const entries = [human(), { type: 'assistant', message: { content: [{ type: 'text', text: 'Should I merge it?' }] } }, peerWake()];
+  assert.equal(classifyStop(stop('The peer is done.\n\nNothing needed from you right now.'), entries).state, 'needs-you');
+});
+
+test('"I have your go" is not an ask', () => {
+  const bg = { background_tasks: [{ description: 'Wait for CI' }] };
+  for (const msg of ['I have your go for #61 and will merge it once CI is green.', 'I\'ve got your go for #61.', 'I already have your go for the merge.', 'You gave your go for #61 this morning.']) {
+    assert.equal(classifyStop(stop(msg, bg), [human()]).state, 'waiting', msg);
+  }
+  for (const msg of ['I need your go.', 'I\'m waiting for your go.', 'I have your go for X but need your go for Y.', 'I\'ll merge once I have your go.', 'It stays unmerged until I have your go.', 'I don\'t have your go for the push.']) {
+    assert.equal(classifyStop(stop(msg, bg), [human()]).state, 'needs-you', msg);
+  }
+});
+
+test('a tab that says it is closing now is done', () => {
+  for (const msg of ['Closing now.', 'Closing this tab now.', 'This tab closes now. The fix is on main and its Windows job passed.', 'The invoicing task is created, and this session closes now.', 'Closing this tab now. The PC key rotation is done, and the two follow-ups run in their own tabs.']) {
+    const r = classifyStop(stop(msg), [human()]);
+    assert.equal(`${r.state}/${r.reason}`, 'done/done-phrase', msg);
+  }
+  for (const msg of [
+    'Closing this session. Your go for the pull and copy is still needed in the harness-pc tab.',
+    'Closing now needs the PC password first.',
+    'This tab closes now, but the push still needs your go.',
+    'I\'m closing the old issues now.',
+    'Not closing now: the build failed.',
+  ]) assert.equal(classifyStop(stop(msg), [human()]).state, 'needs-you', msg);
+});

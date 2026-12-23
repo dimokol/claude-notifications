@@ -11,6 +11,9 @@
 
 ### Fixed
 - Wording like "merged on your go" no longer reads as a question.
+- **"Nothing needed from you" shows no mark.** An ending whose last lines say nothing is needed from you counts as waiting. A question or "needs your go" anywhere in the message still wins, and so does an unanswered question from an earlier stop.
+- "I have your go" and "you gave your go" no longer read as a question. "Once I have your go" still does.
+- **"Closing now." is done.** A tab that says "Closing now." or "This tab closes now." is marked done, unless the same message still asks for something.
 - **A handoff is done.** "I handed off to a fresh tab" (or a self-close right after starting a new session) marks the tab done, skipping the close check: the new tab owns the questions, mail and PRs.
 - **Waits on other sessions show no mark.** "The wait is on X", "all wait until X finishes" and "I'll merge it and tell you here" count as waiting, and another session's future ask ("PCDesk will then ask for your go") no longer reads as this tab asking. "Decide whether ..." now reads as an ask.
 - **An offer to close with nothing open is done even with unanswered mail.** Mail sent before it was a report, not a wait.
