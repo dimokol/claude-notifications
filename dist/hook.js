@@ -1305,7 +1305,8 @@ var require_declared_status = __commonJS({
     var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))[\s*_`.]*$/i;
     var ENDS_WITH_QUESTION = /\?[\s*_)"'`\u201d]*$/;
     var QUESTION_MARKER = /^[\s*_#>-]*\u2753|\?[\s*_)"'`\u201d(]*(i'?d? recommend|recommended\b|my pick\b|\u27a1)/i;
-    var LEFT_FOR_HIM = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b|\bopen on your side\b/i;
+    var STILL_WITH_HIM = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\bopen on your side\b/i;
+    var NEEDS_HIM = /\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b/i;
     function parseStatus(msg) {
       const all = typeof msg === "string" ? msg.trimEnd() : "";
       const withoutTip = (t) => t.replace(TIP_BLOCK, "").trimEnd();
@@ -1316,11 +1317,11 @@ var require_declared_status = __commonJS({
       }
       return { status: "", what: "", body: withoutTip(all) };
     }
-    function leftForHim(body) {
+    function leftForHim(body, declared = false) {
       const text = body.replace(/```[\s\S]*?```/g, "").trimEnd();
       const lines = (t) => t.split("\n").map((l) => l.trim()).filter(Boolean);
       const lastParagraph = text.split(/\n\s*\n/).pop();
-      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(l)) || lines(text).find((l) => QUESTION_MARKER.test(l) || LEFT_FOR_HIM.test(l)) || "";
+      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(l)) || lines(text).find((l) => QUESTION_MARKER.test(l) || STILL_WITH_HIM.test(l) || !declared && NEEDS_HIM.test(l)) || "";
     }
     module2.exports = { parseStatus, leftForHim };
   }
@@ -1470,7 +1471,7 @@ var require_stop_classifier = __commonJS({
         if (prev === msg) continue;
         const { status, body } = parseStatus(prev);
         if (status === "needs-you" || !status && openAsk) return askOf(body);
-        const left = leftForHim(body);
+        const left = leftForHim(body, !!status);
         if (left) return left;
       }
       return "";
@@ -1488,7 +1489,7 @@ var require_stop_classifier = __commonJS({
       if (status === "needs-you") return result("needs-you", "stop", askOf(body), { openAsk: true });
       const carried = carriedAsk(msg, turn, !!opts.openAsk);
       if (carried) return result("needs-you", "stop", carried, { openAsk: true });
-      const left = leftForHim(body);
+      const left = leftForHim(body, !!status);
       if (left) return result("needs-you", status ? "raised" : "undeclared", left, { openAsk: true });
       if (!status && declares) return result("needs-you", "undeclared", firstLine(body), { openAsk: true });
       const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
