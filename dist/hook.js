@@ -1307,12 +1307,14 @@ var require_declared_status = __commonJS({
     var QUESTION_MARKER = /^[\s*_#>-]*\u2753|\?[\s*_)"'`\u201d(]*(i'?d? recommend|recommended\b|my pick\b|\u27a1)/i;
     var LEFT_FOR_HIM = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b|\bopen on your side\b/i;
     function parseStatus(msg) {
-      const text = typeof msg === "string" ? msg.replace(TIP_BLOCK, "").trimEnd() : "";
-      const at = text.lastIndexOf("\n") + 1;
-      const m = STATUS_LINE.exec(text.slice(at));
-      if (!m) return { status: "", what: "", body: text };
-      const status = m[1] ? "needs-you" : m[3] ? "done" : "waiting";
-      return { status, what: m[2] || "", body: text.slice(0, at).trimEnd() };
+      const all = typeof msg === "string" ? msg.trimEnd() : "";
+      const withoutTip = (t) => t.replace(TIP_BLOCK, "").trimEnd();
+      for (const text of [all, withoutTip(all)]) {
+        const at = text.lastIndexOf("\n") + 1;
+        const m = STATUS_LINE.exec(text.slice(at));
+        if (m) return { status: m[1] ? "needs-you" : m[3] ? "done" : "waiting", what: m[2] || "", body: withoutTip(text.slice(0, at).trimEnd()) };
+      }
+      return { status: "", what: "", body: withoutTip(all) };
     }
     function leftForHim(body) {
       const text = body.replace(/```[\s\S]*?```/g, "").trimEnd();
@@ -1463,11 +1465,11 @@ var require_stop_classifier = __commonJS({
     function sameName(a, b) {
       return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
     }
-    function carriedAsk(msg, entries, declares) {
+    function carriedAsk(msg, entries, openAsk) {
       for (const prev of earlierStops(entries)) {
         if (prev === msg) continue;
         const { status, body } = parseStatus(prev);
-        if (status === "needs-you" || !status && declares) return askOf(body);
+        if (status === "needs-you" || !status && openAsk) return askOf(body);
         const left = leftForHim(body);
         if (left) return left;
       }
@@ -1484,7 +1486,7 @@ var require_stop_classifier = __commonJS({
       const declares = !!(opts.declares || status);
       const result = (state, reason, detail, more) => ({ state, reason, detail: cap(detail), ...declares && { declares }, ...more });
       if (status === "needs-you") return result("needs-you", "stop", askOf(body), { openAsk: true });
-      const carried = carriedAsk(msg, turn, declares);
+      const carried = carriedAsk(msg, turn, !!opts.openAsk);
       if (carried) return result("needs-you", "stop", carried, { openAsk: true });
       const left = leftForHim(body);
       if (left) return result("needs-you", status ? "raised" : "undeclared", left, { openAsk: true });
@@ -2200,7 +2202,7 @@ function findClaudePid(chain, configDir) {
       const entries = transcriptPath ? readTurnEntries(transcriptPath) : [];
       const before = readAttentionState(sessionId);
       const mail = pendingMail(entries, before && Array.isArray(before.mail) ? before.mail : []);
-      next = { openAsk: false, mail, ...classifyStop(hookInput, entries, { mail, declares: !!(before && before.declares) }) };
+      next = { openAsk: false, mail, ...classifyStop(hookInput, entries, { mail, declares: !!(before && before.declares), openAsk: !!(before && before.openAsk) }) };
       if (next.reason === "peer" && mail.every((m) => peerGone(m.to))) {
         next = { ...next, state: "needs-you", reason: "peer-gone", detail: `${mail[mail.length - 1].to} closed without answering` };
       }
