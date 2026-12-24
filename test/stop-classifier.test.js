@@ -88,10 +88,31 @@ test('a quiet status under a question or an errand of his is raised', () => {
     '**Still with you:**\n- **Achilleas:** send the reply about the sandbox.', // c94a83a7, 2026-12-23 16:10
     'Two things still wait for you at the PC, when it suits you:\n- PCDesk is asking for your yes.', // 698d6543, 16:00
   ];
-  for (const m of [...real, 'Built.\n\nShould I push?', '\u2753 **Q1** - Which one?\n\u27a1\ufe0f A\n\nThe build runs.', 'Ship it? I recommend yes.\n\nThe build runs.', 'It needs your go.']) {
+  for (const m of [...real, 'Built.\n\nShould I push?', '\u2753 **Q1** - Which one?\n\u27a1\ufe0f A\n\nThe build runs.', 'Ship it? I recommend yes.\n\nThe build runs.']) {
     assert.equal(mark(`${m}\n\nStatus: waiting on the build`, [], task), 'needs-you/raised', m);
     assert.equal(mark(`${m}\n\nStatus: done`), 'needs-you/raised', m);
   }
+});
+
+test('a request in another tab, or a sentence about one, does not overrule a quiet status', () => {
+  // The four false marks of 2026-12-24. Three times he asked why the tab needed him.
+  const real = [
+    "**The PC still needs two things from you:** the yes in the `harness-pc` tab, because it won't take my word for yours, and every Claude window there closed when we get to the install. I'll tell you when.", // ebb0a82a, 10:23
+    "I haven't changed anything myself, since `StatusLineMark` owns that fix. The new wording needs your OK, and I asked it to get that from you in its own tab.\n\nFrom now on I'll use \"needs you\" here only when this tab is stuck without you.", // ebb0a82a, 10:38
+    '**Why it came on:** the mark has a rule that switches it to "needs you" if any sentence in the message sounds like a request to you. It picked up "The new wording needs your OK", which was about the `StatusLineMark` tab, not this one.\n\nFor this tab, go by the status line at the end of my message.', // ebb0a82a, 10:39
+    "I suggested clearer wording: \"needs you\" only when the session can't go on or finish without you. Any change to the rule still needs your OK, in that session.\n\nNothing is left for me here, so this tab closes now.", // fed61cd5, 10:38
+  ];
+  for (const m of [...real, 'It needs your go.']) {
+    assert.equal(mark(`${m}\n\nStatus: waiting on the PC`, [], task), 'waiting/background', m);
+    assert.equal(mark(`${m}\n\nStatus: done`), 'done/declared', m);
+    // The same from an earlier stop, after a wake-up.
+    assert.equal(mark('CI is green.\n\nStatus: done', [human(), said(`${m}\n\nStatus: waiting on the PC`), stopped(), taskWake()]), 'done/declared', m);
+  }
+});
+
+test('without a status line the wider wording still counts', () => {
+  assert.equal(mark('It needs your go.', [], task), 'needs-you/undeclared');
+  assert.equal(mark('Two things from you: the key and the date.', [], task), 'needs-you/undeclared');
 });
 
 test('leftForHim: plain reports and code are not errands', () => {
