@@ -276,9 +276,9 @@ var require_attention_state = __commonJS({
     var path2 = require("path");
     var SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
     var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
-    var STICKY = ["openAsk", "mail"];
+    var STICKY = ["openAsk", "mail", "declares"];
     var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
-    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "close-phrase", "done-phrase", "left-open", "peer-gone", "handoff"]);
+    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "raised", "undeclared", "declared", "left-open", "peer-gone", "stale"]);
     function getAttentionDir() {
       return path2.join(os.homedir(), ".claude-shared", "session-attention");
     }
@@ -317,6 +317,7 @@ var require_attention_state = __commonJS({
         const value = f[key] !== void 0 ? f[key] : previous ? previous[key] : void 0;
         if (Array.isArray(value) ? value.length > 0 : value) state[key] = value;
       }
+      if (f.staleAt) state.staleAt = f.staleAt;
       state.updatedAt = new Date(now).toISOString();
       try {
         fs2.mkdirSync(path2.dirname(p), { recursive: true });

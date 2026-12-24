@@ -3,20 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **A session can state its own status.** When a reply ends with `Status: needs you`, `Status: waiting on <what>` or `Status: done`, the session's mark and notification come from that line. Ask for it in your `CLAUDE.md` (the README has the text). A session that writes these lines and leaves one out is marked "needs you", and so is one that says waiting or done under a question or something left for you.
+- **A wait nothing can end needs you after two hours.** This covers a session that said it's waiting, with no background task, schedule or unanswered agent-chat mail that could wake it. It needs VS Code open.
 - **A history of tab marks.** Each time a session's mark changes, the hooks add one line to `~/.claude-shared/session-attention/log.jsonl`: time, session title, project, old and new state, reason, and the end of the last message. It stays on your machine and rotates at 2 MB.
 
 ### Changed
-- **The session state means what it says.** An unanswered question keeps a session on "needs you" when a background task or another agent wakes it. Agent-chat mail still waiting for an answer counts as waiting even after you type another prompt, and so does an ending like "waiting for CI". If the agent it waits on has closed, it needs you.
-- **"Done" is checked.** A session that says it's finished is only marked done when none of its own edits are uncommitted, its commits are pushed, its worktrees are gone and its PRs are closed. A PR waiting on review or CI shows as waiting.
+- **An unanswered question stays up.** It keeps a session on "needs you" when a background task or another agent wakes it. Agent-chat mail still waiting for an answer counts as waiting even after you type another prompt. If the agent it waits on has closed, it needs you.
+- **"Done" is checked.** A session that says it's done is only marked done when none of its own edits are uncommitted, its commits are pushed, its worktrees are gone and its PRs are closed. A PR waiting on review or CI shows as waiting.
 
-### Fixed
-- Wording like "merged on your go" no longer reads as a question.
-- **"Nothing needed from you" shows no mark.** An ending whose last lines say nothing is needed from you counts as waiting. A question or "needs your go" anywhere in the message still wins, and so does an unanswered question from an earlier stop.
-- "I have your go" and "you gave your go" no longer read as a question. "Once I have your go" still does.
-- **"Closing now." is done.** A tab that says "Closing now." or "This tab closes now." is marked done, unless the same message still asks for something.
-- **A handoff is done.** "I handed off to a fresh tab" (or a self-close right after starting a new session) marks the tab done, skipping the close check: the new tab owns the questions, mail and PRs.
-- **Waits on other sessions show no mark.** "The wait is on X", "all wait until X finishes" and "I'll merge it and tell you here" count as waiting, and another session's future ask ("PCDesk will then ask for your go") no longer reads as this tab asking. "Decide whether ..." now reads as an ask.
-- **An offer to close with nothing open is done even with unanswered mail.** Mail sent before it was a report, not a wait.
+### Removed
+- **Guessing the status from the reply's wording.** Phrases like "Reply ok and I'll close this session" or "waiting for CI" no longer set the mark. Without a status line, a session with a running background task or unanswered agent-chat mail is waiting, and any other finished reply needs you.
 
 ## [3.10.1] - 2026-12-15
 

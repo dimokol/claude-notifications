@@ -88,13 +88,13 @@ test('rotates to log.1.jsonl at the size limit, replacing the old one', () => {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'log.1.jsonl'), 'ancient\n');
   fs.writeFileSync(getLogPath(), 'x'.repeat(200) + '\n');
-  logTransition({ sessionId: 's-3', previous: null, next: { state: 'done', reason: 'close-phrase' }, maxBytes: 100 });
+  logTransition({ sessionId: 's-3', previous: null, next: { state: 'done', reason: 'declared' }, maxBytes: 100 });
   assert.equal(fs.readFileSync(path.join(dir, 'log.1.jsonl'), 'utf8'), 'x'.repeat(200) + '\n');
   const lines = readLines();
   assert.equal(lines.length, 1);
   assert.equal(lines[0].sessionId, 's-3');
   // below the limit, it appends
-  logTransition({ sessionId: 's-4', previous: null, next: { state: 'done', reason: 'close-phrase' }, maxBytes: 10000 });
+  logTransition({ sessionId: 's-4', previous: null, next: { state: 'done', reason: 'declared' }, maxBytes: 10000 });
   assert.equal(readLines().length, 2);
 });
 
@@ -118,49 +118,32 @@ const line = (state, reason, tail, extra = {}) => ({
   event: 'Stop', from: 'working/prompt', to: `${state}/${reason}`, state, reason, detail: '', tail, ...extra
 });
 
-test('audit: needs-you that announces closing', () => {
-  assert.equal(suspectOf(line('needs-you', 'stop', 'PR is merged. Closing this session now.')), 'closing');
+test('audit: a missing, overruled or expired status is listed', () => {
+  for (const reason of ['undeclared', 'raised', 'stale']) assert.equal(suspectOf(line('needs-you', reason, 'x')), reason);
+  assert.equal(suspectOf(line('needs-you', 'stop', 'Should I push?\n\nStatus: needs you')), null);
 });
 
-test('audit: needs-you that waits on a peer, PR or CI', () => {
-  assert.equal(suspectOf(line('needs-you', 'stop', 'Pushed. Waiting for CI to finish.')), 'elsewhere');
-  assert.equal(suspectOf(line('needs-you', 'stop', 'Posted to Lily, waiting on the peer to review.')), 'elsewhere');
-});
-
-test('audit: needs-you that asks nothing, unless the ask was carried over', () => {
-  assert.equal(suspectOf(line('needs-you', 'stop', 'Updated the README and ran the tests.')), 'no-ask');
-  assert.equal(suspectOf(line('needs-you', 'stop', 'Updated the README.', { detail: 'Ship it to main?' })), null);
-});
-
-test('audit: a real question to him is not a suspect', () => {
-  assert.equal(suspectOf(line('needs-you', 'stop', 'Two options.\n\nShould I merge PR #12?')), null);
-});
-
-test('audit: a quiet mark whose message asks him', () => {
-  assert.equal(suspectOf(line('waiting', 'said', 'Build is running. Should I also bump the version?')), 'quiet-ask');
-  assert.equal(suspectOf(line('done', 'close-phrase', 'All done. Reply ok and I\'ll close this session.')), null);
-});
-
-test('audit: non-Stop lines and questions/permissions are skipped', () => {
+test('audit: a quiet mark with a question near the end is listed, others are not', () => {
+  assert.equal(suspectOf(line('waiting', 'said', 'Should I also bump it? It can wait.\n\nStatus: waiting on CI')), 'quiet-question');
+  assert.equal(suspectOf(line('done', 'declared', 'All merged.\n\nStatus: done')), null);
+  assert.equal(suspectOf(line('waiting', 'said', 'See https://x.dev/a?b=1\n\nStatus: waiting on CI')), null);
   assert.equal(suspectOf(line('working', 'prompt', '')), null);
   assert.equal(suspectOf(line('needs-you', 'question', '')), null);
 });
 
 test('audit: groups, --since filter and readable output', () => {
   const entries = [
-    line('needs-you', 'stop', 'Closing this session now.'),
-    line('needs-you', 'stop', 'Done with the refactor.', { ts: '2026-12-01T10:00:00.000Z' }),
+    line('needs-you', 'undeclared', 'Closing this session now.'),
+    line('needs-you', 'undeclared', 'Done with the refactor.', { ts: '2026-12-01T10:00:00.000Z' }),
     line('working', 'prompt', '')
   ];
   const r = audit(entries, { since: Date.parse('2026-12-10T00:00:00Z') });
   assert.equal(r.scanned, 2);
-  assert.equal(r.groups.closing.length, 1);
-  assert.equal(r.groups['no-ask'].length, 0);
+  assert.equal(r.groups.undeclared.length, 1);
+  assert.equal(r.groups.raised.length, 0);
   const out = format(r);
-  assert.match(out, /2 mark changes read, 1 look wrong\./);
-  assert.match(out, /announces closing \(1\)/);
-  assert.match(out, /ridebly {2}"Ridebly checkout" {2}46257596 {2}needs-you\/stop/);
-  assert.match(out, /ends: Closing this session now\./);
+  assert.match(out, /2 mark changes read, 1 to look at\./);
+  assert.match(out, /Ridebly checkout/);
 });
 
 test('audit: reads both log files in time order and skips bad lines', () => {

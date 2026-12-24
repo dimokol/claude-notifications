@@ -30,6 +30,13 @@ Works on **macOS**, **Windows**, and **Linux**, across multiple VS Code windows 
 - **Banner clicks bring back the app the session runs in (macOS).** A session in iTerm, Terminal, IntelliJ or any other app now raises that app on click, instead of opening VS Code. Thanks to @lakario.
 - **Click a notification to open the session's Claude panel (Windows, and macOS since 3.10.1).** For a session in the Claude Code extension panel, the click opens that session's panel. Thanks to @tokejepsen, and to @ig-martinez for the macOS report.
 - **Fewer, better notifications (since 3.9).** You hear from a session only when it needs you or says it's done. Background wake-ups and sessions waiting on their own subagents stay quiet, and a question at the end of a message always notifies.
+- **Let the session say it.** For marks you can rely on, add this to your `CLAUDE.md`. Each finished reply then states its status, and the notification follows it:
+  ```
+  - End every reply that finishes a turn with one last line, exactly one of:
+    `Status: needs you` (I must read, answer, approve or test something),
+    `Status: waiting on <what>` (you go on without me), `Status: done`
+    (nothing open, tab can close). Subagents don't carry it.
+  ```
 - **Clean session names on banners (since 3.9.1).** Status icons like `$(loading~spin)` or `◐` no longer leak into notification titles.
 - **An opt-out for apps that run Claude for you (since 3.8).** Set `CLAUDE_NOTIFICATIONS_SKIP=1` in the CLI's environment and this extension stays quiet for those sessions.
 
