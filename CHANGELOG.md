@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **A session that says another tab is waiting for you isn't marked "needs you" itself.** With `Status: waiting on ...` or `Status: done`, a line like "Another tab is waiting for you" or "it's still waiting for you in its tab" no longer changes the mark. Something left for you in this session still does.
+
 ## [3.11.0] - 2026-12-24
 
 ### Added
