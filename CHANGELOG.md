@@ -10,6 +10,7 @@
 - **"Done" is checked.** A session that says it's finished is only marked done when none of its own edits are uncommitted, its commits are pushed, its worktrees are gone and its PRs are closed. A PR waiting on review or CI shows as waiting.
 
 ### Fixed
+- **Windows: sound processes no longer stay behind.** After playing a sound, PowerShell sometimes never finished exiting and kept about 64 MB, one more every hour or so with many sessions. The script now ends its own process as its last step. The in-window player also stops waiting for a sound file that never loads.
 - Wording like "merged on your go" no longer reads as a question.
 - **"Nothing needed from you" shows no mark.** An ending whose last lines say nothing is needed from you counts as waiting. A question or "needs your go" anywhere in the message still wins, and so does an unanswered question from an earlier stop.
 - "I have your go" and "you gave your go" no longer read as a question. "Once I have your go" still does.
