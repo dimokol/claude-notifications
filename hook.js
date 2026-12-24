@@ -296,7 +296,7 @@ function findClaudePid(chain, configDir) {
       const entries = transcriptPath ? readTurnEntries(transcriptPath) : [];
       const before = readAttentionState(sessionId);
       const mail = pendingMail(entries, before && Array.isArray(before.mail) ? before.mail : []);
-      next = { openAsk: false, mail, ...classifyStop(hookInput, entries, { mail, declares: !!(before && before.declares) }) };
+      next = { openAsk: false, mail, ...classifyStop(hookInput, entries, { mail, declares: !!(before && before.declares), openAsk: !!(before && before.openAsk) }) };
       // Nobody is left to answer: it's his move.
       if (next.reason === 'peer' && mail.every(m => peerGone(m.to))) {
         next = { ...next, state: 'needs-you', reason: 'peer-gone', detail: `${mail[mail.length - 1].to} closed without answering` };

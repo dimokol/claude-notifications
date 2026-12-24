@@ -27,6 +27,11 @@ test('parseStatus: a trailing Tip block does not hide the line', () => {
   assert.equal(parseStatus('Done.\n\nStatus: done\n\n---\n**Tip:** say the goal first.').status, 'done');
 });
 
+test('parseStatus: the line still counts below the Tip block', () => {
+  // 2 of the first 264 real replies, 8829b979 and ac2c001f.
+  assert.deepEqual(parseStatus('CI runs.\n\n---\n**Tip:** say the goal first?\n\nStatus: waiting on CI'), { status: 'waiting', what: 'CI', body: 'CI runs.' });
+});
+
 test('parseStatus: anything else is no status', () => {
   for (const m of ['', 'All done.', 'Status: done, I think', 'Status: waiting', 'Status: blocked', 'End with `Status: done` please', 'Status: done\nOne more thing.', undefined, 5]) {
     assert.equal(parseStatus(m).status, '', String(m));
@@ -102,9 +107,19 @@ test('an unanswered "needs you" outlasts wake-ups that end quietly', () => {
   assert.equal(mark('Peer agreed.\n\nStatus: done', [human(), said('Pick one.\n\nStatus: needs you'), stopped(), peerWake(), said('Peer agreed.\n\nStatus: done'), stopped()]), 'needs-you/stop');
 });
 
-test('an earlier stop without a line stays open too, once the session writes them', () => {
+test('an earlier stop without a line stays open if it was marked open then', () => {
   const turn = [human(), said('Pick A or B.'), stopped(), taskWake()];
-  assert.equal(mark('CI is green.\n\nStatus: waiting on Lily', turn), 'needs-you/stop');
+  assert.equal(mark('CI is green.\n\nStatus: waiting on Lily', turn, {}, { declares: true, openAsk: true }), 'needs-you/stop');
+});
+
+test('replies from before a session learned the rule are not open questions', () => {
+  // 35d0a2da on the PC, 2026-12-24: two replies without a line, then "waiting on".
+  const turn = [human(), said('The lap test runs. I don\u2019t need anything from you yet.'), stopped(), taskWake(), said('Half way. I don\u2019t need anything from you yet.'), stopped(), taskWake()];
+  const now = 'Slides next.\n\nStatus: waiting on the whole-lap test';
+  assert.equal(mark(now, turn), 'waiting/said', 'its first status line');
+  assert.equal(mark(now, turn, {}, { declares: true }), 'waiting/said', 'a later one');
+  const asked = [human(), said('Should I rename it?'), stopped(), taskWake()];
+  assert.equal(mark(now, asked), 'needs-you/stop', 'a real question still counts');
 });
 
 test('his reply clears it: a prompt, or an answered AskUserQuestion', () => {
