@@ -1298,49 +1298,39 @@ var require_host_optout = __commonJS({
   }
 });
 
+// lib/declared-status.js
+var require_declared_status = __commonJS({
+  "lib/declared-status.js"(exports2, module2) {
+    var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
+    var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))[\s*_`.]*$/i;
+    var ENDS_WITH_QUESTION = /\?[\s*_)"'`\u201d]*$/;
+    var QUESTION_MARKER = /^[\s*_#>-]*\u2753|\?[\s*_)"'`\u201d(]*(i'?d? recommend|recommended\b|my pick\b|\u27a1)/i;
+    var LEFT_FOR_HIM = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b|\bopen on your side\b/i;
+    function parseStatus(msg) {
+      const text = typeof msg === "string" ? msg.replace(TIP_BLOCK, "").trimEnd() : "";
+      const at = text.lastIndexOf("\n") + 1;
+      const m = STATUS_LINE.exec(text.slice(at));
+      if (!m) return { status: "", what: "", body: text };
+      const status = m[1] ? "needs-you" : m[3] ? "done" : "waiting";
+      return { status, what: m[2] || "", body: text.slice(0, at).trimEnd() };
+    }
+    function leftForHim(body) {
+      const text = body.replace(/```[\s\S]*?```/g, "").trimEnd();
+      const lines = (t) => t.split("\n").map((l) => l.trim()).filter(Boolean);
+      const lastParagraph = text.split(/\n\s*\n/).pop();
+      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(l)) || lines(text).find((l) => QUESTION_MARKER.test(l) || LEFT_FOR_HIM.test(l)) || "";
+    }
+    module2.exports = { parseStatus, leftForHim };
+  }
+});
+
 // lib/stop-classifier.js
 var require_stop_classifier = __commonJS({
   "lib/stop-classifier.js"(exports2, module2) {
-    var CLOSE_PHRASE = "Reply ok and I'll close this session";
+    var { parseStatus, leftForHim } = require_declared_status();
     var MAX_DETAIL = 120;
     var AGENT_CHAT_POST = "mcp__agent-chat__post";
     var AGENT_CHAT_INBOX = "mcp__agent-chat__inbox";
-    var ASK_TAIL_CHARS = 600;
-    var QUESTION_LINE = /\?[\s*_)"'`\u201d]*$/;
-    var QUESTION_THEN_REC = /\?[\s*_)"'`\u201d]*[(\-:]*\s*[*_]*\s*(i'?d? (recommend|suggest|lean)|recommend(ed|ation)?\b|rec\b|my (pick|vote|rec)\b|\u27a1)/;
-    var ASK_PHRASE_RAW = /\byour (go|call|pick|answer|answers|decision|input|review)\b|\bneeds? your\b|\bwaiting (on|for) you\b|\b(questions?|decisions?) for you\b|\bopen questions?\b|\b(q\d+|questions?)\b[^.]*\bstill open\b/i;
-    var ASK_INSTRUCTION = /\bdecide (whether|which|if)\b|\b(tell|ping|message) me (when|once|whether|which|["'“*])|\breply (with )?([*_]*["'“](?!ok\b)|\d)|^(?:[-*\d.)\s]*)(say|answer) [*_]*["'“]|\bwait(s|ing)? on you\b|\bneeds? you to\b/i;
-    var ASK_SENTENCE = /\b(should (i|we)|shall (i|we)|do you|did you|are you|have you|want me|can (i|you)|could (i|you)|would you|may i)\b[^.?!]*\?/i;
-    var NOT_ASK = /\b(merged|pushed|committed|released|closed|cleared|installed|posted|sent|deleted|removed|shipped|deployed|done|started)\b[^.?!;]*?\b(on|with|after) your (go|ok|call|answers?)\b|\b(nothing|never|not|won't|don't|isn't|no)\b[^.?!;]*\bwithout your (go|ok)\b|\bclosing needs your ok\b|(?<!\b(?:once|until|till|when|if|after|before|unless|as soon as) )\b(i|we)('ve got| already have| have| got) your (go|ok)\b|\byou gave (me )?your (go|ok)\b/gi;
-    var THIRD_PARTY_ASK = /\b(?!(?:i|we)\b)[a-z][\w-]*('ll| will)( then| also| still)? (ask|need|bring|show|want)s?\b[^.?!]*|\bthen (?!(?:i|we)\b)[a-z][\w-]* (asks|brings|shows|needs|wants)\b[^.?!]*/gi;
-    var ASK_PHRASE = { test: (line) => {
-      const past = line.replace(NOT_ASK, "").replace(THIRD_PARTY_ASK, "");
-      const t = HELD_FOR_HIM.test(past) ? past : past.replace(ON_YOUR, "");
-      return ASK_PHRASE_RAW.test(t) || ASK_INSTRUCTION.test(t) || ASK_SENTENCE.test(t);
-    } };
-    var ON_YOUR = /\bon your (pick|go|call|ok|word)\b/gi;
-    var HELD_FOR_HIM = /\b(wait|hold|block|depend|need|pending|only|until)/i;
-    var WAIT_SAID = /\b(still |only |just |now )*waiting (on|for|until)\b|\bwaits? (on|for|until)\b|\bthe wait is (on|for)\b|\b(i'll|i will) (report|continue|pick (it |this )?up|merge|come back|check (again|back)|carry on|keep (waiting|watching)|write|send|bring|pass|retry|follow up|update|start)\b[^.?!]*\b(when|once|as soon as|after)\b|\b(when|once|as soon as)\b[^.?!]*,? (i'll|i will)\b|\bstays? open until\b|\b(is|are) still (running|building|working|reviewing|drafting|going)\b/;
-    var TELL_HIM = /\b(tell|show|ping|bring|send|message|let) you\b|\b(report|reply) (back )?to you\b/g;
-    var WAIT_ON_HIM = /\b(nothing|nobody|no one)\b|\byou(r|'ve|'re|'ll)?\b(?! (the|a) (report|result|summary))|\bdimokritos\b/;
-    var ASK_HEADER = /^[#*_\s]*(open |pending )?(questions?|decisions?( needed| to make| pending)?)[*_\s:]*$/;
-    var GRILL_QUESTION = /^(\u2753|[*_]*q\d+[*_]*\s*[-\u2013\u2014:])/;
-    var GRILL_ANSWER = /^\u27a1/;
-    var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
-    var SELF_CLOSE = /\b(this|the) (tab|session) (closes|will close|is closing)\b[^.]*?\b(when|once|as soon as|after|at the end of) this (turn|reply|message)( (ends|finishes|is done))?/;
-    var HANDOFF = /(^|[.!:] |, so |, and )(i('ve| have)? )?handed (it |this( work)? |everything )?(off|over) to a (fresh|new) (tab|session)\b|(^|[.!] )the new (tab|session) (has )?confirmed\b/;
-    var STARTED_SUCCESSOR = /\b(i )?(started|opened|spawned) (one |a )?(new|fresh) (session|tab)\b|\bhandoff file\b/;
-    var DONE_PHRASE = /\bnothing (else )?(is )?(left )?(open|pending)\b|\bno open loops?\b|\bsafe to close\b|\bhanded off to a (fresh|new) tab\b/;
-    var NOT_YET = /\b(once|when|after|until|as soon as|if|but|except|unless|not|never|no longer)\b|n't safe/;
-    var CLOSING_NOW = /^closing (this (tab|session) )?now[.!]?$|\b(this|the) (tab|session) (closes|is closing) now[.!]?$/;
-    var NOT_NEEDED = /^(nothing|no action)( else| more)?( is|'s)? (needed|required) from you( (right )?now| yet| here| at the moment| for now)?[.!]?$|^(you don't|you do not) need to do anything( else)?( (right )?now| yet| here| at the moment| for now)?[.!]?$|^i (don't|do not) need anything( else)? from you( (right )?now| yet| here| at the moment| for now)?[.!]?$/;
-    var GO_MENTION = /\bi('ll| will)\b[^.?!]*\bask (you )?for your (go|ok)\b|\bwaits? (on|for) your (go|ok) and\b/gi;
-    var DONE_BLOCKER = /\bfor you to decide\b|\bdecide:|\bone ask\b|\bup to you\b|\bwaiting for your\b|\bstill needs? your\b|\bneeds? you\b|\byou('ll| will)? (still )?(need|have) to\b/;
-    var CONDITIONAL = /\b(once|when|after|until|unless|as soon as|if)\b/;
-    var PATH_LINE = /^[`'"]?(\/|~\/|file:\/\/)\S*[`'"]?$/;
-    function normalize(s) {
-      return s.replace(/[‘’]/g, "'").toLowerCase();
-    }
     function cap(s) {
       const t = String(s || "").trim().replace(/\s+/g, " ");
       return t.length > MAX_DETAIL ? t.slice(0, MAX_DETAIL - 1) + "\u2026" : t;
@@ -1354,32 +1344,6 @@ var require_stop_classifier = __commonJS({
       if (typeof content === "string") return content;
       if (!Array.isArray(content)) return "";
       return content.map((b) => b && typeof b.text === "string" ? b.text : "").join(" ");
-    }
-    function stripNoise(msg) {
-      return msg.replace(/```[\s\S]*?```/g, "").replace(TIP_BLOCK, "");
-    }
-    function askLine(msg, whole = false) {
-      if (typeof msg !== "string" || !msg) return "";
-      const withoutCode = stripNoise(msg);
-      const grilled = /\u2753|^[*_]*q\d+\b/im.test(withoutCode);
-      const tail = whole ? withoutCode : withoutCode.slice(-ASK_TAIL_CHARS);
-      const lines = tail.split("\n").map((l) => l.trim()).filter(Boolean);
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const line = normalize(lines[i]).replace(normalize(CLOSE_PHRASE), "");
-        if (QUESTION_LINE.test(line) || QUESTION_THEN_REC.test(line) || ASK_PHRASE.test(line) || ASK_HEADER.test(line) || GRILL_QUESTION.test(line) || grilled && GRILL_ANSWER.test(line)) {
-          return lines[i];
-        }
-      }
-      return "";
-    }
-    function conditionalClose(msg) {
-      const text = normalize(stripNoise(msg));
-      const at = text.indexOf(normalize(CLOSE_PHRASE));
-      if (at < 0) return "";
-      const line = text.slice(text.lastIndexOf("\n", at) + 1, at + CLOSE_PHRASE.length);
-      const sentences = line.split(/(?<=[.!?:;])\s+/).filter(Boolean);
-      const near = sentences.slice(-2).join(" ");
-      return CONDITIONAL.test(near.replace(normalize(CLOSE_PHRASE), "")) ? near : "";
     }
     function isStop(e) {
       return !!e && e.type === "system" && e.subtype === "stop_hook_summary";
@@ -1422,66 +1386,6 @@ var require_stop_classifier = __commonJS({
         }
       }
       return out;
-    }
-    function openLoop(msg) {
-      const text = stripNoise(msg);
-      const ask = askLine(text, true);
-      if (ask) return ask;
-      return conditionalClose(msg);
-    }
-    function earlierAsk(msg, entries) {
-      for (const prev of earlierStops(entries)) {
-        if (prev === msg) continue;
-        const ask = askLine(prev);
-        if (ask) return ask;
-      }
-      return "";
-    }
-    function waitLine(msg) {
-      const text = stripNoise(msg);
-      if (askLine(text, true) || DONE_BLOCKER.test(normalize(text))) return "";
-      const lines = text.split("\n").map((l) => l.trim()).filter((l) => l && !PATH_LINE.test(l));
-      for (const line of lines.slice(-3).reverse()) {
-        for (const sentence of line.split(/(?<=[.!?;])\s+/)) {
-          const n = normalize(sentence);
-          if (WAIT_SAID.test(n) && !WAIT_ON_HIM.test(n.replace(TELL_HIM, ""))) return sentence;
-        }
-      }
-      return "";
-    }
-    function notNeededLine(msg) {
-      const lines = stripNoise(msg).split("\n").map((l) => l.trim()).filter((l) => l && !PATH_LINE.test(l));
-      for (const line of lines.slice(-2)) {
-        if (/^([-*]|\d+[.)])\s/.test(line)) continue;
-        const hit = line.split(/(?<=[.!?])\s+/).find((s) => NOT_NEEDED.test(normalize(s).replace(/\*/g, "")));
-        if (hit) return hit;
-      }
-      return "";
-    }
-    function doneLine(msg) {
-      if (typeof msg !== "string" || !msg) return "";
-      const text = stripNoise(msg);
-      if (askLine(text, true) || DONE_BLOCKER.test(normalize(text))) return "";
-      const lines = text.split("\n").map((l) => l.trim()).filter((l) => l && !PATH_LINE.test(l));
-      for (const line of lines.slice(-2)) {
-        for (const sentence of normalize(line).split(/(?<=[.!?:;])\s+/)) {
-          const self = SELF_CLOSE.test(sentence);
-          const rest = sentence.replace(SELF_CLOSE, "closes");
-          if ((self || CLOSING_NOW.test(sentence) || DONE_PHRASE.test(rest)) && !NOT_YET.test(rest)) return line;
-        }
-      }
-      return "";
-    }
-    function handoffLine(msg) {
-      if (typeof msg !== "string" || !msg) return "";
-      const lines = stripNoise(msg).split("\n").map((l) => l.trim());
-      const hit = lines.find((l) => HANDOFF.test(normalize(l)));
-      if (hit) return hit;
-      if (!STARTED_SUCCESSOR.test(normalize(msg))) return "";
-      return lines.find((l) => SELF_CLOSE.test(normalize(l))) || "";
-    }
-    function asksUser(msg) {
-      return askLine(msg) !== "";
     }
     function entryOrigin(entry) {
       if (!entry || typeof entry !== "object") return null;
@@ -1559,42 +1463,271 @@ var require_stop_classifier = __commonJS({
     function sameName(a, b) {
       return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
     }
+    function carriedAsk(msg, entries, declares) {
+      for (const prev of earlierStops(entries)) {
+        if (prev === msg) continue;
+        const { status, body } = parseStatus(prev);
+        if (status === "needs-you" || !status && declares) return askOf(body);
+        const left = leftForHim(body);
+        if (left) return left;
+      }
+      return "";
+    }
+    function askOf(body) {
+      return leftForHim(body) || body.split("\n").reverse().find((l) => l.includes("?")) || firstLine(body) || "needs you";
+    }
     function classifyStop2(payload, entries, opts = {}) {
       const p = payload && typeof payload === "object" ? payload : {};
       const msg = typeof p.last_assistant_message === "string" ? p.last_assistant_message : "";
       const turn = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
-      const handoff = handoffLine(msg);
-      if (handoff) return { state: "done", reason: "handoff", detail: cap(handoff) };
-      const notNeeded = notNeededLine(msg);
-      const ask = askLine(notNeeded ? msg.replace(GO_MENTION, "") : msg) || earlierAsk(msg, turn);
-      if (ask) return { state: "needs-you", reason: "stop", detail: cap(ask), openAsk: true };
+      const { status, what, body } = parseStatus(msg);
+      const declares = !!(opts.declares || status);
+      const result = (state, reason, detail, more) => ({ state, reason, detail: cap(detail), ...declares && { declares }, ...more });
+      if (status === "needs-you") return result("needs-you", "stop", askOf(body), { openAsk: true });
+      const carried = carriedAsk(msg, turn, declares);
+      if (carried) return result("needs-you", "stop", carried, { openAsk: true });
+      const left = leftForHim(body);
+      if (left) return result("needs-you", status ? "raised" : "undeclared", left, { openAsk: true });
+      if (!status && declares) return result("needs-you", "undeclared", firstLine(body), { openAsk: true });
       const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
       const crons = Array.isArray(p.session_crons) ? p.session_crons : [];
       if (tasks.length > 0 || crons.length > 0) {
         const first = tasks.find((t) => t && t.description) || crons.find((c) => c && (c.prompt || c.description));
-        const detail = first ? cap(first.description || first.prompt) : "";
-        return { state: "waiting", reason: "background", detail };
+        return result("waiting", "background", what || (first ? first.description || first.prompt : ""));
       }
-      const offersClose = normalize(msg).includes(normalize(CLOSE_PHRASE));
-      if (offersClose && !openLoop(msg)) {
-        return { state: "done", reason: "close-phrase", detail: cap(firstLine(msg)) };
-      }
+      if (status === "done") return result("done", "declared", firstLine(body));
       const mail = opts.mail || pendingMail2(turn);
-      if (mail.length > 0) {
-        return { state: "waiting", reason: "peer", detail: cap(`reply from ${mail[mail.length - 1].to}`) };
-      }
-      const closing = normalize(msg).includes(normalize(CLOSE_PHRASE));
-      const finished = closing ? firstLine(msg) : doneLine(msg);
-      if (closing || finished) {
-        const open = openLoop(msg);
-        if (open) return { state: "needs-you", reason: "stop", detail: cap(open) };
-        return { state: "done", reason: closing ? "close-phrase" : "done-phrase", detail: cap(finished) };
-      }
-      const wait = notNeeded || (msg ? waitLine(msg) : "");
-      if (wait) return { state: "waiting", reason: "said", detail: cap(wait) };
-      return { state: "needs-you", reason: "stop", detail: firstLine(msg) };
+      if (mail.length > 0) return result("waiting", "peer", what || `reply from ${mail[mail.length - 1].to}`);
+      if (status === "waiting") return result("waiting", "said", what);
+      return result("needs-you", "undeclared", firstLine(body));
     }
-    module2.exports = { classifyStop: classifyStop2, pendingMail: pendingMail2, entryOrigin, asksUser, CLOSE_PHRASE, MAX_DETAIL };
+    module2.exports = { classifyStop: classifyStop2, pendingMail: pendingMail2, entryOrigin, MAX_DETAIL };
+  }
+});
+
+// lib/attention-state.js
+var require_attention_state = __commonJS({
+  "lib/attention-state.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var os2 = require("os");
+    var path2 = require("path");
+    var SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+    var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
+    var STICKY = ["openAsk", "mail", "declares"];
+    var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
+    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "raised", "undeclared", "declared", "left-open", "peer-gone", "stale"]);
+    function getAttentionDir() {
+      return path2.join(os2.homedir(), ".claude-shared", "session-attention");
+    }
+    function getAttentionPath(sessionId) {
+      if (typeof sessionId !== "string" || !SAFE_ID.test(sessionId)) return null;
+      return path2.join(getAttentionDir(), `${sessionId}.json`);
+    }
+    function readAttentionState2(sessionId) {
+      const p = getAttentionPath(sessionId);
+      if (!p) return null;
+      try {
+        return JSON.parse(fs2.readFileSync(p, "utf8"));
+      } catch (_) {
+        return null;
+      }
+    }
+    function writeAttentionState2(sessionId, fields, { now = Date.now() } = {}) {
+      const p = getAttentionPath(sessionId);
+      if (!p) return { written: false, previous: null };
+      const previous = readAttentionState2(sessionId);
+      if (previous && Date.parse(previous.updatedAt) > now) return { written: false, previous };
+      const f = fields || {};
+      const state = {
+        v: 1,
+        sessionId,
+        agent: "claude",
+        state: f.state,
+        reason: f.reason || "",
+        detail: f.detail || ""
+      };
+      for (const key of CARRY_OVER) {
+        const value = f[key] !== void 0 && f[key] !== null && f[key] !== "" && f[key] !== 0 ? f[key] : previous ? previous[key] : void 0;
+        if (value !== void 0) state[key] = value;
+      }
+      for (const key of STICKY) {
+        const value = f[key] !== void 0 ? f[key] : previous ? previous[key] : void 0;
+        if (Array.isArray(value) ? value.length > 0 : value) state[key] = value;
+      }
+      if (f.staleAt) state.staleAt = f.staleAt;
+      state.updatedAt = new Date(now).toISOString();
+      try {
+        fs2.mkdirSync(path2.dirname(p), { recursive: true });
+        const tmp = `${p}.${process.pid}.tmp`;
+        fs2.writeFileSync(tmp, JSON.stringify(state));
+        fs2.renameSync(tmp, p);
+        return { written: true, previous };
+      } catch (_) {
+        return { written: false, previous };
+      }
+    }
+    function shouldNotifyTransition2(previous, next) {
+      if (!next || !NOTIFY_STATES.has(next.state)) return false;
+      if (previous && previous.openAsk && next.openAsk && STOP_REASONS.has(next.reason)) return false;
+      if (previous && previous.state === next.state && previous.reason === next.reason && STOP_REASONS.has(next.reason)) {
+        return false;
+      }
+      return true;
+    }
+    module2.exports = { getAttentionDir, getAttentionPath, readAttentionState: readAttentionState2, writeAttentionState: writeAttentionState2, shouldNotifyTransition: shouldNotifyTransition2 };
+  }
+});
+
+// lib/attention-log.js
+var require_attention_log = __commonJS({
+  "lib/attention-log.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var path2 = require("path");
+    var { getAttentionDir } = require_attention_state();
+    var MAX_BYTES = 2 * 1024 * 1024;
+    var TAIL_CHARS = 300;
+    var TITLE_CHARS = 80;
+    var SCAN_BYTES = 256 * 1024;
+    function getLogPath() {
+      return path2.join(getAttentionDir(), "log.jsonl");
+    }
+    function readChunk(file, fromEnd) {
+      let fd;
+      try {
+        fd = fs2.openSync(file, "r");
+        const size = fs2.fstatSync(fd).size;
+        const len = Math.min(size, SCAN_BYTES);
+        const buf = Buffer.alloc(len);
+        fs2.readSync(fd, buf, 0, len, fromEnd ? size - len : 0);
+        return buf.toString("utf8");
+      } catch (_) {
+        return "";
+      } finally {
+        if (fd !== void 0) try {
+          fs2.closeSync(fd);
+        } catch (_) {
+        }
+      }
+    }
+    function parseLines(text) {
+      const out = [];
+      for (const line of text.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          out.push(JSON.parse(line));
+        } catch (_) {
+        }
+      }
+      return out;
+    }
+    function promptText(content) {
+      if (typeof content === "string") return content;
+      if (!Array.isArray(content)) return "";
+      const block = content.find((b) => b && b.type === "text" && typeof b.text === "string");
+      return block ? block.text : "";
+    }
+    function shorten(text, max) {
+      const one = text.replace(/\s+/g, " ").trim();
+      return one.length > max ? one.slice(0, max - 1) + "\u2026" : one;
+    }
+    function sessionTitle(transcriptPath) {
+      if (typeof transcriptPath !== "string" || !transcriptPath) return "";
+      const tail = parseLines(readChunk(transcriptPath, true));
+      for (let i = tail.length - 1; i >= 0; i--) {
+        const o = tail[i];
+        if (o && o.type === "custom-title" && typeof o.customTitle === "string" && o.customTitle.trim()) {
+          return shorten(o.customTitle, TITLE_CHARS);
+        }
+      }
+      for (const o of parseLines(readChunk(transcriptPath, false))) {
+        if (!o || o.type !== "user" || o.isMeta || o.isSidechain || !o.message) continue;
+        const text = promptText(o.message.content).trim();
+        if (!text || text.startsWith("<")) continue;
+        return shorten(text.split("\n")[0], TITLE_CHARS);
+      }
+      return "";
+    }
+    function tailOf(msg) {
+      if (typeof msg !== "string" || !msg) return "";
+      return msg.length > TAIL_CHARS ? msg.slice(-TAIL_CHARS) : msg;
+    }
+    function markChanged(previous, next) {
+      if (!next) return false;
+      if (!previous) return true;
+      return previous.state !== next.state || previous.reason !== next.reason;
+    }
+    function logTransition2({ sessionId, previous, next, event, cwd, transcriptPath, lastMessage, now = Date.now(), maxBytes = MAX_BYTES }) {
+      try {
+        if (!sessionId || !markChanged(previous, next)) return false;
+        const entry = {
+          ts: new Date(now).toISOString(),
+          sessionId,
+          title: sessionTitle(transcriptPath),
+          project: cwd || "",
+          event: event || "",
+          from: previous ? `${previous.state}/${previous.reason || ""}` : "",
+          to: `${next.state}/${next.reason || ""}`,
+          state: next.state,
+          reason: next.reason || "",
+          detail: next.detail || "",
+          tail: tailOf(lastMessage)
+        };
+        const file = getLogPath();
+        fs2.mkdirSync(path2.dirname(file), { recursive: true });
+        try {
+          if (fs2.statSync(file).size >= maxBytes) fs2.renameSync(file, path2.join(path2.dirname(file), "log.1.jsonl"));
+        } catch (_) {
+        }
+        fs2.appendFileSync(file, JSON.stringify(entry) + "\n");
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+    module2.exports = { getLogPath, sessionTitle, markChanged, logTransition: logTransition2, MAX_BYTES, TAIL_CHARS };
+  }
+});
+
+// lib/stale-waits.js
+var require_stale_waits = __commonJS({
+  "lib/stale-waits.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var path2 = require("path");
+    var { getAttentionDir, readAttentionState: readAttentionState2, writeAttentionState: writeAttentionState2 } = require_attention_state();
+    var { logTransition: logTransition2 } = require_attention_log();
+    var STALE_MS = 2 * 60 * 60 * 1e3;
+    function staleAt2(now) {
+      return new Date(now + STALE_MS).toISOString();
+    }
+    function alive(pid) {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (e) {
+        return e.code === "EPERM";
+      }
+    }
+    function sweepStaleWaits({ now = Date.now(), isAlive = alive } = {}) {
+      const raised = [];
+      let names;
+      try {
+        names = fs2.readdirSync(getAttentionDir());
+      } catch (_) {
+        return raised;
+      }
+      for (const name of names) {
+        if (path2.extname(name) !== ".json") continue;
+        const s = readAttentionState2(path2.basename(name, ".json"));
+        if (!s || s.state !== "waiting" || !(Date.parse(s.staleAt) <= now) || !isAlive(s.claudePid)) continue;
+        const next = { state: "needs-you", reason: "stale", detail: `still waiting on ${s.detail || "something"}, and nothing can wake it`.slice(0, 120) };
+        const res = writeAttentionState2(s.sessionId, next, { now });
+        if (!res.written) continue;
+        logTransition2({ sessionId: s.sessionId, previous: res.previous, next, event: "stale", cwd: s.cwd, transcriptPath: s.transcriptPath, now });
+        raised.push(s.sessionId);
+      }
+      return raised;
+    }
+    module2.exports = { staleAt: staleAt2, sweepStaleWaits, STALE_MS };
   }
 });
 
@@ -1838,188 +1971,6 @@ var require_transcript_turn = __commonJS({
   }
 });
 
-// lib/attention-state.js
-var require_attention_state = __commonJS({
-  "lib/attention-state.js"(exports2, module2) {
-    var fs2 = require("fs");
-    var os2 = require("os");
-    var path2 = require("path");
-    var SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
-    var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
-    var STICKY = ["openAsk", "mail"];
-    var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
-    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "close-phrase", "done-phrase", "left-open", "peer-gone", "handoff"]);
-    function getAttentionDir() {
-      return path2.join(os2.homedir(), ".claude-shared", "session-attention");
-    }
-    function getAttentionPath(sessionId) {
-      if (typeof sessionId !== "string" || !SAFE_ID.test(sessionId)) return null;
-      return path2.join(getAttentionDir(), `${sessionId}.json`);
-    }
-    function readAttentionState2(sessionId) {
-      const p = getAttentionPath(sessionId);
-      if (!p) return null;
-      try {
-        return JSON.parse(fs2.readFileSync(p, "utf8"));
-      } catch (_) {
-        return null;
-      }
-    }
-    function writeAttentionState2(sessionId, fields, { now = Date.now() } = {}) {
-      const p = getAttentionPath(sessionId);
-      if (!p) return { written: false, previous: null };
-      const previous = readAttentionState2(sessionId);
-      if (previous && Date.parse(previous.updatedAt) > now) return { written: false, previous };
-      const f = fields || {};
-      const state = {
-        v: 1,
-        sessionId,
-        agent: "claude",
-        state: f.state,
-        reason: f.reason || "",
-        detail: f.detail || ""
-      };
-      for (const key of CARRY_OVER) {
-        const value = f[key] !== void 0 && f[key] !== null && f[key] !== "" && f[key] !== 0 ? f[key] : previous ? previous[key] : void 0;
-        if (value !== void 0) state[key] = value;
-      }
-      for (const key of STICKY) {
-        const value = f[key] !== void 0 ? f[key] : previous ? previous[key] : void 0;
-        if (Array.isArray(value) ? value.length > 0 : value) state[key] = value;
-      }
-      state.updatedAt = new Date(now).toISOString();
-      try {
-        fs2.mkdirSync(path2.dirname(p), { recursive: true });
-        const tmp = `${p}.${process.pid}.tmp`;
-        fs2.writeFileSync(tmp, JSON.stringify(state));
-        fs2.renameSync(tmp, p);
-        return { written: true, previous };
-      } catch (_) {
-        return { written: false, previous };
-      }
-    }
-    function shouldNotifyTransition2(previous, next) {
-      if (!next || !NOTIFY_STATES.has(next.state)) return false;
-      if (previous && previous.openAsk && next.openAsk && STOP_REASONS.has(next.reason)) return false;
-      if (previous && previous.state === next.state && previous.reason === next.reason && STOP_REASONS.has(next.reason)) {
-        return false;
-      }
-      return true;
-    }
-    module2.exports = { getAttentionDir, getAttentionPath, readAttentionState: readAttentionState2, writeAttentionState: writeAttentionState2, shouldNotifyTransition: shouldNotifyTransition2 };
-  }
-});
-
-// lib/attention-log.js
-var require_attention_log = __commonJS({
-  "lib/attention-log.js"(exports2, module2) {
-    var fs2 = require("fs");
-    var path2 = require("path");
-    var { getAttentionDir } = require_attention_state();
-    var MAX_BYTES = 2 * 1024 * 1024;
-    var TAIL_CHARS = 300;
-    var TITLE_CHARS = 80;
-    var SCAN_BYTES = 256 * 1024;
-    function getLogPath() {
-      return path2.join(getAttentionDir(), "log.jsonl");
-    }
-    function readChunk(file, fromEnd) {
-      let fd;
-      try {
-        fd = fs2.openSync(file, "r");
-        const size = fs2.fstatSync(fd).size;
-        const len = Math.min(size, SCAN_BYTES);
-        const buf = Buffer.alloc(len);
-        fs2.readSync(fd, buf, 0, len, fromEnd ? size - len : 0);
-        return buf.toString("utf8");
-      } catch (_) {
-        return "";
-      } finally {
-        if (fd !== void 0) try {
-          fs2.closeSync(fd);
-        } catch (_) {
-        }
-      }
-    }
-    function parseLines(text) {
-      const out = [];
-      for (const line of text.split("\n")) {
-        if (!line.trim()) continue;
-        try {
-          out.push(JSON.parse(line));
-        } catch (_) {
-        }
-      }
-      return out;
-    }
-    function promptText(content) {
-      if (typeof content === "string") return content;
-      if (!Array.isArray(content)) return "";
-      const block = content.find((b) => b && b.type === "text" && typeof b.text === "string");
-      return block ? block.text : "";
-    }
-    function shorten(text, max) {
-      const one = text.replace(/\s+/g, " ").trim();
-      return one.length > max ? one.slice(0, max - 1) + "\u2026" : one;
-    }
-    function sessionTitle(transcriptPath) {
-      if (typeof transcriptPath !== "string" || !transcriptPath) return "";
-      const tail = parseLines(readChunk(transcriptPath, true));
-      for (let i = tail.length - 1; i >= 0; i--) {
-        const o = tail[i];
-        if (o && o.type === "custom-title" && typeof o.customTitle === "string" && o.customTitle.trim()) {
-          return shorten(o.customTitle, TITLE_CHARS);
-        }
-      }
-      for (const o of parseLines(readChunk(transcriptPath, false))) {
-        if (!o || o.type !== "user" || o.isMeta || o.isSidechain || !o.message) continue;
-        const text = promptText(o.message.content).trim();
-        if (!text || text.startsWith("<")) continue;
-        return shorten(text.split("\n")[0], TITLE_CHARS);
-      }
-      return "";
-    }
-    function tailOf(msg) {
-      if (typeof msg !== "string" || !msg) return "";
-      return msg.length > TAIL_CHARS ? msg.slice(-TAIL_CHARS) : msg;
-    }
-    function markChanged(previous, next) {
-      if (!next) return false;
-      if (!previous) return true;
-      return previous.state !== next.state || previous.reason !== next.reason;
-    }
-    function logTransition2({ sessionId, previous, next, event, cwd, transcriptPath, lastMessage, now = Date.now(), maxBytes = MAX_BYTES }) {
-      try {
-        if (!sessionId || !markChanged(previous, next)) return false;
-        const entry = {
-          ts: new Date(now).toISOString(),
-          sessionId,
-          title: sessionTitle(transcriptPath),
-          project: cwd || "",
-          event: event || "",
-          from: previous ? `${previous.state}/${previous.reason || ""}` : "",
-          to: `${next.state}/${next.reason || ""}`,
-          state: next.state,
-          reason: next.reason || "",
-          detail: next.detail || "",
-          tail: tailOf(lastMessage)
-        };
-        const file = getLogPath();
-        fs2.mkdirSync(path2.dirname(file), { recursive: true });
-        try {
-          if (fs2.statSync(file).size >= maxBytes) fs2.renameSync(file, path2.join(path2.dirname(file), "log.1.jsonl"));
-        } catch (_) {
-        }
-        fs2.appendFileSync(file, JSON.stringify(entry) + "\n");
-        return true;
-      } catch (_) {
-        return false;
-      }
-    }
-    module2.exports = { getLogPath, sessionTitle, markChanged, logTransition: logTransition2, MAX_BYTES, TAIL_CHARS };
-  }
-});
-
 // hook.js
 var fs = require("fs");
 var path = require("path");
@@ -2046,6 +1997,7 @@ var { isExecutable, normalizeEditorHost, readEditorHost, safeCliName } = require
 var { foreignHostApp } = require_mac_host_app();
 var { shouldSkipForHost } = require_host_optout();
 var { classifyStop, pendingMail } = require_stop_classifier();
+var { staleAt } = require_stale_waits();
 var { leftOpen } = require_close_check();
 var { peerGone } = require_peer_status();
 var { readTurnEntries } = require_transcript_turn();
@@ -2248,11 +2200,12 @@ function findClaudePid(chain, configDir) {
       const entries = transcriptPath ? readTurnEntries(transcriptPath) : [];
       const before = readAttentionState(sessionId);
       const mail = pendingMail(entries, before && Array.isArray(before.mail) ? before.mail : []);
-      next = { openAsk: false, mail, ...classifyStop(hookInput, entries, { mail }) };
+      next = { openAsk: false, mail, ...classifyStop(hookInput, entries, { mail, declares: !!(before && before.declares) }) };
       if (next.reason === "peer" && mail.every((m) => peerGone(m.to))) {
         next = { ...next, state: "needs-you", reason: "peer-gone", detail: `${mail[mail.length - 1].to} closed without answering` };
       }
-      if (next.state === "done" && next.reason !== "handoff" && transcriptPath) {
+      if (next.reason === "said") next.staleAt = staleAt(hookStartedAt);
+      if (next.state === "done" && transcriptPath) {
         const left = await leftOpen(transcriptPath).catch(() => null);
         if (left) next = { ...next, state: left.on === "him" ? "needs-you" : "waiting", reason: left.on === "him" ? "left-open" : "pr", detail: left.detail.slice(0, 120) };
       }

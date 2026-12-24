@@ -41,6 +41,7 @@ function getWrapperPaths() {
   return { hookPath: getWrapperHookPath(), userPromptHookPath: getWrapperUserPromptPath() };
 }
 const { playSound, playSoundFile, resolveSoundPath, discoverSystemSounds } = require('./lib/sounds');
+const { sweepStaleWaits } = require('./lib/stale-waits');
 
 const POLL_MS = 400;
 const SWEEP_FIRED_MS = 8000;        // delete fired signal files older than this
@@ -185,6 +186,12 @@ vscode.commands.registerCommand('claudeNotifications.testNotification', () => cm
   }, POLL_MS);
 
   context.subscriptions.push({ dispose: () => clearInterval(timer) });
+
+  // Waits nothing can end turn to needs-you after two hours.
+  const staleTimer = setInterval(() => {
+    for (const id of sweepStaleWaits()) log.appendLine(`Stale wait, now needs-you: ${id}`);
+  }, 5 * 60 * 1000);
+  context.subscriptions.push({ dispose: () => clearInterval(staleTimer) });
 
   // --- Window focus handler ---
   context.subscriptions.push(
