@@ -25,19 +25,19 @@ Works on **macOS**, **Windows**, and **Linux**, across multiple VS Code windows 
 
    If you ever need to re-run setup: `Ctrl/Cmd+Shift+P` → **"Claude Notifications: Set Up Claude Code Hooks"**.
 
-## What's New in v3.10.0
+## What's New in v3.11.0
 
-- **Banner clicks bring back the app the session runs in (macOS).** A session in iTerm, Terminal, IntelliJ or any other app now raises that app on click, instead of opening VS Code. Thanks to @lakario.
-- **Click a notification to open the session's Claude panel (Windows, and macOS since 3.10.1).** For a session in the Claude Code extension panel, the click opens that session's panel. Thanks to @tokejepsen, and to @ig-martinez for the macOS report.
-- **Fewer, better notifications (since 3.9).** You hear from a session only when it needs you or says it's done. Background wake-ups and sessions waiting on their own subagents stay quiet, and a question at the end of a message always notifies.
-- **Let the session say it.** For marks you can rely on, add this to your `CLAUDE.md`. Each finished reply then states its status, and the notification follows it:
+- **Let the session say it.** Add this to your `CLAUDE.md`. Each finished reply then states its status, and the notification follows that line instead of a guess from the wording:
   ```
   - End every reply that finishes a turn with one last line, exactly one of:
-    `Status: needs you` (I must read, answer, approve or test something),
-    `Status: waiting on <what>` (you go on without me), `Status: done`
-    (nothing open, tab can close). Subagents don't carry it.
+    `Status: needs you` (this session can't go on or finish until I answer,
+    approve or test something here), `Status: waiting on <what>` (you go on
+    without me), `Status: done` (no work left here, tab can close).
+    Subagents don't carry it.
   ```
-- **Clean session names on banners (since 3.9.1).** Status icons like `$(loading~spin)` or `◐` no longer leak into notification titles.
+- **An unanswered question stays up.** A session that asked you something keeps needing you when a background task or another agent wakes it, until you reply.
+- **"Done" is checked.** A session that says it's done but has uncommitted edits, unpushed commits, a leftover worktree or an open PR of its own isn't marked done.
+- **Windows: no more leftover sound processes.** PowerShell could stay behind after a sound and keep about 64 MB each time.
 - **An opt-out for apps that run Claude for you (since 3.8).** Set `CLAUDE_NOTIFICATIONS_SKIP=1` in the CLI's environment and this extension stays quiet for those sessions.
 
 See [CHANGELOG.md](CHANGELOG.md) for the full history, including the v3.5.5 Windows reliability overhaul.

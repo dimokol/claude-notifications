@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.11.0] - 2026-12-24
+
 ### Added
 - **A session can state its own status.** When a reply ends with `Status: needs you`, `Status: waiting on <what>` or `Status: done`, the session's mark and notification come from that line. Ask for it in your `CLAUDE.md` (the README has the text). A session that writes these lines and leaves one out is marked "needs you", and so is one that says waiting or done under a question or something left for you.
 - **A wait nothing can end needs you after two hours.** This covers a session that said it's waiting, with no background task, schedule or unanswered agent-chat mail that could wake it. It needs VS Code open.
