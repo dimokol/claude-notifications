@@ -14,6 +14,9 @@
 ### Removed
 - **Guessing the status from the reply's wording.** Phrases like "Reply ok and I'll close this session" or "waiting for CI" no longer set the mark. Without a status line, a session with a running background task or unanswered agent-chat mail is waiting, and any other finished reply needs you.
 
+### Fixed
+- **Windows: sound processes no longer stay behind.** After playing a sound, PowerShell sometimes never finished exiting and kept about 64 MB, one more every hour or so with many sessions. The script now ends its own process as its last step. The in-window player also stops waiting for a sound file that never loads.
+
 ## [3.10.1] - 2026-12-15
 
 ### Fixed

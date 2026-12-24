@@ -139,6 +139,120 @@ var require_signals = __commonJS({
   }
 });
 
+// lib/sounds.js
+var require_sounds = __commonJS({
+  "lib/sounds.js"(exports2, module2) {
+    var { execFile: execFile2 } = require("child_process");
+    var fs2 = require("fs");
+    var path2 = require("path");
+    var WIN_SOUND_EXIT2 = "[System.Diagnostics.Process]::GetCurrentProcess().Kill()";
+    var SOUNDS_DIR = path2.join(__dirname, "..", "sounds");
+    function playSound(soundName, volume = 0.5) {
+      const soundFile = path2.join(SOUNDS_DIR, `${soundName}.wav`);
+      playSoundFile(soundFile, volume * 100);
+    }
+    function playSoundFile(filePath, volume = 50) {
+      if (!filePath || !fs2.existsSync(filePath)) return;
+      const v = clamp(volume, 0, 100);
+      if (v === 0) return;
+      try {
+        if (process.platform === "darwin") {
+          const macVol = (v / 100).toFixed(3);
+          execFile2("afplay", ["-v", macVol, filePath], handleError);
+        } else if (process.platform === "win32") {
+          const esc = filePath.replace(/'/g, "''");
+          const vol = (v / 100).toFixed(3);
+          const psCmd = `
+        try {
+          Add-Type -AssemblyName PresentationCore -ErrorAction Stop
+          $p = New-Object System.Windows.Media.MediaPlayer
+          $p.Open([System.Uri]::new('${esc}', [System.UriKind]::Absolute))
+          $p.Volume = ${vol}
+          $deadline = (Get-Date).AddSeconds(3)
+          while (-not $p.NaturalDuration.HasTimeSpan -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 20 }
+          if ($p.NaturalDuration.HasTimeSpan) { $ms = [int]$p.NaturalDuration.TimeSpan.TotalMilliseconds + 150 } else { $ms = 1500 }
+          $p.Play()
+          Start-Sleep -Milliseconds $ms
+          $p.Close()
+        } catch {
+          try { (New-Object System.Media.SoundPlayer '${esc}').PlaySync() } catch {}
+        }
+        ${WIN_SOUND_EXIT2}`.trim();
+          execFile2("powershell", ["-NoProfile", "-Command", psCmd], { windowsHide: true }, handleError);
+        } else {
+          const paVol = String(Math.round(v / 100 * 65536));
+          execFile2("paplay", ["--volume", paVol, filePath], (err) => {
+            if (err) execFile2("aplay", [filePath], handleError);
+          });
+        }
+      } catch (_) {
+      }
+    }
+    function clamp(n, min, max) {
+      const x = Number(n);
+      if (!Number.isFinite(x)) return min;
+      return Math.max(min, Math.min(max, x));
+    }
+    function discoverSystemSounds() {
+      const sounds = [];
+      try {
+        if (process.platform === "darwin") {
+          const dir = "/System/Library/Sounds";
+          if (fs2.existsSync(dir)) {
+            for (const file of fs2.readdirSync(dir)) {
+              if (file.endsWith(".aiff")) {
+                sounds.push({ label: path2.basename(file, ".aiff"), path: path2.join(dir, file) });
+              }
+            }
+          }
+        } else if (process.platform === "win32") {
+          const dir = path2.join(process.env.WINDIR || "C:\\Windows", "Media");
+          if (fs2.existsSync(dir)) {
+            for (const file of fs2.readdirSync(dir)) {
+              if (file.endsWith(".wav")) {
+                sounds.push({ label: path2.basename(file, ".wav"), path: path2.join(dir, file) });
+              }
+            }
+          }
+        } else {
+          for (const dir of ["/usr/share/sounds/freedesktop/stereo", "/usr/share/sounds"]) {
+            if (fs2.existsSync(dir)) {
+              for (const file of fs2.readdirSync(dir)) {
+                if (file.match(/\.(wav|ogg|oga)$/)) {
+                  sounds.push({ label: path2.basename(file, path2.extname(file)), path: path2.join(dir, file) });
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {
+      }
+      return sounds;
+    }
+    function resolveSoundPath(setting, customPath, extensionPath) {
+      if (!setting || setting === "none") return null;
+      if (setting === "custom") return customPath || null;
+      if (setting.startsWith("bundled:")) {
+        const name = setting.replace("bundled:", "");
+        return path2.join(extensionPath, "sounds", `${name}.wav`);
+      }
+      if (setting.startsWith("system:")) {
+        const name = setting.replace("system:", "");
+        const systemSounds = discoverSystemSounds();
+        const match = systemSounds.find((s) => s.label === name);
+        return match ? match.path : null;
+      }
+      return null;
+    }
+    function handleError(err) {
+      if (err && process.env.CLAUDE_TERMINAL_FOCUS_DEBUG) {
+        console.error("Sound playback error:", err.message);
+      }
+    }
+    module2.exports = { WIN_SOUND_EXIT: WIN_SOUND_EXIT2, playSound, playSoundFile, discoverSystemSounds, resolveSoundPath };
+  }
+});
+
 // lib/state-paths.js
 var require_state_paths = __commonJS({
   "lib/state-paths.js"(exports2, module2) {
@@ -1865,6 +1979,7 @@ var os = require("os");
 var { setTimeout: sleep } = require("node:timers/promises");
 var { pathToFileURL } = require("node:url");
 var { claimHandled, eventPriority } = require_signals();
+var { WIN_SOUND_EXIT } = require_sounds();
 var {
   getStateDir,
   getSignalPath,
@@ -2253,7 +2368,8 @@ function findClaudePid(chain, configDir) {
             }`.trim();
           const tmpSoundScript = path.join(os.tmpdir(), `claude-sound-${Date.now()}-${process.pid}.ps1`);
           const soundCleanup = `
-try {} finally { Remove-Item -LiteralPath '${tmpSoundScript.replace(/'/g, "''")}' -Force -ErrorAction SilentlyContinue }`;
+try {} finally { Remove-Item -LiteralPath '${tmpSoundScript.replace(/'/g, "''")}' -Force -ErrorAction SilentlyContinue }
+${WIN_SOUND_EXIT}`;
           fs.writeFileSync(tmpSoundScript, "\uFEFF" + psCmd + soundCleanup, "utf8");
           const child = spawn("cmd.exe", buildHiddenPsArgv(tmpSoundScript), {
             detached: true,

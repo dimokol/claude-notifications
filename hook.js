@@ -23,6 +23,7 @@ const os = require('os');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
 const { claimHandled, eventPriority } = require('./lib/signals');
+const { WIN_SOUND_EXIT } = require('./lib/sounds');
 const {
   getStateDir,
   getSignalPath,
@@ -534,7 +535,7 @@ function findClaudePid(chain, configDir) {
           // the job; wscript+hide.vbs runs PS with intWindowStyle=0 so
           // no console window allocation flash.
           const tmpSoundScript = path.join(os.tmpdir(), `claude-sound-${Date.now()}-${process.pid}.ps1`);
-          const soundCleanup = `\ntry {} finally { Remove-Item -LiteralPath '${tmpSoundScript.replace(/'/g, "''")}' -Force -ErrorAction SilentlyContinue }`;
+          const soundCleanup = `\ntry {} finally { Remove-Item -LiteralPath '${tmpSoundScript.replace(/'/g, "''")}' -Force -ErrorAction SilentlyContinue }\n${WIN_SOUND_EXIT}`;
           fs.writeFileSync(tmpSoundScript, '﻿' + psCmd + soundCleanup, 'utf8');
           const child = spawn('cmd.exe', buildHiddenPsArgv(tmpSoundScript), {
             detached: true, stdio: 'ignore', windowsHide: true
