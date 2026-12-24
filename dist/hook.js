@@ -1307,6 +1307,7 @@ var require_declared_status = __commonJS({
     var QUESTION_MARKER = /^[\s*_#>-]*\u2753|\?[\s*_)"'`\u201d(]*(i'?d? recommend|recommended\b|my pick\b|\u27a1)/i;
     var STILL_WITH_HIM = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\bopen on your side\b/i;
     var NEEDS_HIM = /\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b/i;
+    var IN_OTHER_TAB = /\b(another|other) (tab|session)s?\b((?!\b(but|and|while)\b)[^.!?;,])*?\b(wait(s|ing)? (for|on)|still (with|on|for)) you\b|\b(wait(s|ing)? (for|on)|still (with|on|for)) you in (its|their|another|the other|the `[^`]+`)( own)? (tab|session)s?\b/gi;
     var QUOTED = /`[^`]*`|(?<!\w)"[^"]*"(?!\w)|\u201c[^\u201d]*\u201d/g;
     function parseStatus(msg) {
       const all = typeof msg === "string" ? msg.trimEnd() : "";
@@ -1323,7 +1324,7 @@ var require_declared_status = __commonJS({
       const lines = (t) => t.split("\n").map((l) => l.trim()).filter(Boolean);
       const lastParagraph = text.split(/\n\s*\n/).pop();
       const isErrand = (l) => STILL_WITH_HIM.test(l) || !declared && NEEDS_HIM.test(l);
-      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(l)) || lines(text).find((l) => QUESTION_MARKER.test(l) || isErrand(l.replace(QUOTED, ""))) || "";
+      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(l)) || lines(text).find((l) => QUESTION_MARKER.test(l) || isErrand(l.replace(IN_OTHER_TAB, "").replace(QUOTED, ""))) || "";
     }
     module2.exports = { parseStatus, leftForHim };
   }

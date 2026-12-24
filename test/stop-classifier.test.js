@@ -126,6 +126,22 @@ test('an errand phrase inside quotes or code is talk about the phrase, not an er
   }
 });
 
+test('a line that says another tab waits for him is not an errand here', () => {
+  const real = [
+    "**Two other tabs last told me they're waiting for you:**\n- **`invoices`:** the plan is ready.", // 307261f7, 2026-12-24 12:30
+    "- **`invoices`:** as far as I know, it's still waiting for you in its tab. You choose who issues them.", // 307261f7, 12:40
+    '- **"fix the other-tab mark"** makes the hook ignore a line that says another tab is waiting for you.', // 284ab72a, 14:28
+  ];
+  for (const m of [...real, 'The yes is still with you in the `harness-pc` tab.', 'Another session is waiting on you.']) {
+    assert.equal(mark(`${m}\n\nStatus: waiting on the deploy`, [], task), 'waiting/background', m);
+    assert.equal(mark(`${m}\n\nStatus: done`), 'done/declared', m);
+  }
+  // His errand here still counts, also next to one elsewhere.
+  for (const m of ['Two things still wait for you at the PC:\n- the yes.', 'It is still waiting for you in this tab.', 'The other tabs are done, the key is still with you.', 'The other tabs are done but the key is still with you.', 'Another tab is waiting for you. The key is still with you.']) {
+    assert.equal(mark(`${m}\n\nStatus: done`), 'needs-you/raised', m);
+  }
+});
+
 test('without a status line the wider wording still counts', () => {
   assert.equal(mark('It needs your go.', [], task), 'needs-you/undeclared');
   assert.equal(mark('Two things from you: the key and the date.', [], task), 'needs-you/undeclared');
