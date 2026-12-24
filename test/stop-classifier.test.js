@@ -110,6 +110,22 @@ test('a request in another tab, or a sentence about one, does not overrule a qui
   }
 });
 
+test('an errand phrase inside quotes or code is talk about the phrase, not an errand', () => {
+  // Two false marks of 2026-12-24, both from a session that explained this very rule.
+  const real = [
+    '- Lines like "needs your OK" or "two things from you" no longer turn "waiting" or "done" into "needs you". A question to you, or a "still with you" line, still does.', // cbf1478c, 11:37
+    'There was no question for you in that reply. The "Open question" line was a mistake: my own text quoted "still with you", and the hook read that as an errand for you.', // cbf1478c, 12:29
+  ];
+  for (const m of [...real, 'The regex matches \u201cstill with you\u201d.', 'It looks for `waiting on you` in the text.']) {
+    assert.equal(mark(`${m}\n\nStatus: waiting on the build`, [], task), 'waiting/background', m);
+    assert.equal(mark(`${m}\n\nStatus: done`), 'done/declared', m);
+  }
+  // Quotes elsewhere on the line hide nothing.
+  for (const m of ['**Still with you:** the "Publish" button.', 'The "beta" and the "stable" release are still waiting on you.', 'The 27" screen is still with you, the 24" one is here.']) {
+    assert.equal(mark(`${m}\n\nStatus: done`), 'needs-you/raised', m);
+  }
+});
+
 test('without a status line the wider wording still counts', () => {
   assert.equal(mark('It needs your go.', [], task), 'needs-you/undeclared');
   assert.equal(mark('Two things from you: the key and the date.', [], task), 'needs-you/undeclared');
