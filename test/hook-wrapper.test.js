@@ -242,3 +242,100 @@ test('findNewestExtensionHook tolerates bogus recorded paths', () => {
   assert.equal(findNewestExtensionHook(null, false), null);
   assert.equal(findNewestExtensionHook('/nonexistent/x/y/z/hook.js', false), null);
 });
+
+// ── The hook follows the installed version ──────────────────────────────────
+// Real runs of the launcher, as Claude Code starts it. 2026-12-25: 3.11.3 was installed at 10:10,
+// yet every session kept running 3.11.2 until a window restarted its extensions.
+
+const { spawnSync } = require('child_process');
+const WRAPPER = path.join(__dirname, '..', 'bin', 'hook-wrapper.cjs');
+
+/** Install fake versions, record one in state.json, fire a hook, and say which version ran. */
+function fire({ versions, recorded, obsolete, script = 'hook.cjs', broken = [] }) {
+  const home = mkTempHome();
+  const extRoot = path.join(home, '.vscode', 'extensions');
+  const dirOf = v => path.join(extRoot, `dimokol.claude-notifications-${v}`);
+  for (const v of versions) {
+    fs.mkdirSync(path.join(dirOf(v), 'dist'), { recursive: true });
+    for (const f of ['hook.js', 'hook-user-prompt.js']) {
+      if (broken.includes(v) && f === 'hook.js') continue;
+      fs.writeFileSync(path.join(dirOf(v), 'dist', f), `process.stdout.write(${JSON.stringify(`${v} ${f}`)})`);
+    }
+  }
+  if (obsolete !== undefined) {
+    fs.writeFileSync(path.join(extRoot, '.obsolete'), typeof obsolete === 'string' ? obsolete
+      : JSON.stringify(Object.fromEntries(obsolete.map(v => [`dimokol.claude-notifications-${v}`, true]))));
+  }
+  const recordedDir = path.isAbsolute(recorded) ? recorded : dirOf(recorded);
+  const wrapperDir = path.join(home, '.claude', 'claude-notifications');
+  writeJson(path.join(wrapperDir, 'state.json'), {
+    wrapperVersion: 1,
+    extensionHookPath: path.join(recordedDir, 'dist', 'hook.js'),
+    extensionUserPromptHookPath: path.join(recordedDir, 'dist', 'hook-user-prompt.js'),
+    extensionVersion: path.isAbsolute(recorded) ? '' : recorded
+  });
+  fs.copyFileSync(WRAPPER, path.join(wrapperDir, script));
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  delete env.CLAUDE_NOTIFICATIONS_SKIP;
+  delete env.OCTOSHELL_AGENT;
+  const r = spawnSync(process.execPath, [path.join(wrapperDir, script)], { env, encoding: 'utf8' });
+  const state = readJson(path.join(wrapperDir, 'state.json'));
+  fs.rmSync(home, { recursive: true, force: true });
+  return { ran: r.stdout, state, dirOf };
+}
+
+test('a newer installed version runs at once, without a VS Code restart', () => {
+  const { ran, state, dirOf } = fire({ versions: ['3.11.2', '3.11.3'], recorded: '3.11.2', obsolete: ['3.11.2'] });
+  assert.equal(ran, '3.11.3 hook.js');
+  assert.equal(state.extensionVersion, '3.11.3');
+  assert.equal(state.extensionHookPath, path.join(dirOf('3.11.3'), 'dist', 'hook.js'));
+  assert.equal(state.extensionUserPromptHookPath, path.join(dirOf('3.11.3'), 'dist', 'hook-user-prompt.js'));
+});
+
+test('the prompt hook moves with it', () => {
+  const { ran } = fire({ versions: ['3.9.1', '3.10.0'], recorded: '3.9.1', script: 'hook-user-prompt.cjs' });
+  assert.equal(ran, '3.10.0 hook-user-prompt.js');
+});
+
+test('a version VS Code has marked for removal is never moved to', () => {
+  const { ran, state } = fire({ versions: ['3.11.2', '3.11.3'], recorded: '3.11.2', obsolete: ['3.11.3'] });
+  assert.equal(ran, '3.11.2 hook.js');
+  assert.equal(state.extensionVersion, '3.11.2');
+});
+
+test('going back to an older version takes effect at once too', () => {
+  const { ran } = fire({ versions: ['3.11.2', '3.11.3'], recorded: '3.11.3', obsolete: ['3.11.3'] });
+  assert.equal(ran, '3.11.2 hook.js');
+});
+
+test('an incomplete newer folder is left alone', () => {
+  const { ran } = fire({ versions: ['3.11.2', '3.11.3'], recorded: '3.11.2', broken: ['3.11.3'] });
+  assert.equal(ran, '3.11.2 hook.js');
+});
+
+test('an unreadable list of removals changes nothing for the recorded version', () => {
+  const { ran } = fire({ versions: ['3.11.3'], recorded: '3.11.3', obsolete: '{not json' });
+  assert.equal(ran, '3.11.3 hook.js');
+});
+
+test('an uninstalled extension keeps its hook until VS Code deletes the folder', () => {
+  const { ran } = fire({ versions: ['3.11.3'], recorded: '3.11.3', obsolete: ['3.11.3'] });
+  assert.equal(ran, '3.11.3 hook.js');
+});
+
+test('a development build outside the extensions folder stays in use', () => {
+  const dev = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-dev-'));
+  const repo = path.join(dev, 'claude-notifications');
+  fs.mkdirSync(path.join(repo, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'dist', 'hook.js'), "process.stdout.write('dev hook.js')");
+  // A released copy unpacked beside the repo must not take over.
+  mkdirHook(path.join(dev, 'dimokol.claude-notifications-9.9.9'));
+  const { ran } = fire({ versions: ['3.11.3'], recorded: repo });
+  fs.rmSync(dev, { recursive: true, force: true });
+  assert.equal(ran, 'dev hook.js');
+});
+
+function mkdirHook(dir) {
+  fs.mkdirSync(path.join(dir, 'dist'), { recursive: true });
+  for (const f of ['hook.js', 'hook-user-prompt.js']) fs.writeFileSync(path.join(dir, 'dist', f), "process.stdout.write('9.9.9')");
+}

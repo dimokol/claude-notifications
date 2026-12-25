@@ -159,6 +159,8 @@ function compareVersions(a, b) {
   return 0;
 }
 
+const VERSION_DIR_PREFIX = 'dimokol.claude-notifications-';
+
 // The recorded hook path looks like
 //   <extensionsRoot>/dimokol.claude-notifications-<version>/dist/hook.js
 // When it's gone, scan <extensionsRoot> for the newest still-installed
@@ -169,18 +171,18 @@ function compareVersions(a, b) {
 // Claude hook firing inside the update window stripped every profile's
 // hooks mid-session — notifications silently died until the next VS Code
 // activation reinstalled them AND the user restarted `claude`.
-function findNewestExtensionHook(recordedPath, isUserPrompt, fsLike = fs) {
+function findNewestExtensionHook(recordedPath, isUserPrompt, fsLike = fs, skip = () => false) {
   if (typeof recordedPath !== 'string' || recordedPath === '') return null;
   try {
     const extRoot = path.dirname(path.dirname(path.dirname(recordedPath)));
-    const prefix = 'dimokol.claude-notifications-';
+    const prefix = VERSION_DIR_PREFIX;
     const file = isUserPrompt ? 'hook-user-prompt.js' : 'hook.js';
     let entries;
     try { entries = fsLike.readdirSync(extRoot, { withFileTypes: true }); }
     catch (_) { return null; }
     const candidates = [];
     for (const e of entries) {
-      if (!e.isDirectory() || !e.name.startsWith(prefix)) continue;
+      if (!e.isDirectory() || !e.name.startsWith(prefix) || skip(path.join(extRoot, e.name))) continue;
       const hookPath = path.join(extRoot, e.name, 'dist', file);
       let exists = false;
       try { fsLike.accessSync(hookPath); exists = true; } catch (_) {}
@@ -192,6 +194,23 @@ function findNewestExtensionHook(recordedPath, isUserPrompt, fsLike = fs) {
   } catch (_) {
     return null;
   }
+}
+
+// The version VS Code has installed now, when it isn't the recorded one. state.json is otherwise
+// written only when a window activates the extension, so an update used to wait for "Restart
+// Extensions" while every session ran the old hook (3.11.3, 2026-12-25). VS Code lists replaced and
+// uninstalled versions in `.obsolete` and deletes their folders later: those don't count. A path
+// outside a version folder is a development build and stays.
+function findInstalledHook(recordedPath, isUserPrompt) {
+  if (typeof recordedPath !== 'string' || recordedPath === '') return null;
+  const recordedDir = path.dirname(path.dirname(recordedPath));
+  if (!path.basename(recordedDir).startsWith(VERSION_DIR_PREFIX)) return null;
+  let obsolete = {};
+  try { obsolete = JSON.parse(fs.readFileSync(path.join(path.dirname(recordedDir), '.obsolete'), 'utf8')) || {}; } catch (_) {}
+  const skip = dir => obsolete[path.basename(dir)] === true
+    || !pathExistsSync(path.join(dir, 'dist', 'hook.js')) || !pathExistsSync(path.join(dir, 'dist', 'hook-user-prompt.js'));
+  const installed = findNewestExtensionHook(recordedPath, isUserPrompt, fs, skip);
+  return installed && installed.dir !== recordedDir ? installed : null;
 }
 
 function main() {
@@ -211,12 +230,14 @@ function main() {
     ? state.extensionUserPromptHookPath
     : state.extensionHookPath;
 
-  if (!target || !pathExistsSync(target)) {
-    // Recorded bundle is gone. If ANY version of the extension is still
-    // installed, this is an update in flight, not an uninstall — re-point
-    // state.json at the newest one and keep serving hooks.
-    const recorded = state.extensionHookPath || state.extensionUserPromptHookPath || '';
-    const newest = findNewestExtensionHook(recorded, isUserPrompt);
+  const recorded = state.extensionHookPath || state.extensionUserPromptHookPath || '';
+  const installed = findInstalledHook(recorded, isUserPrompt);
+  if (installed || !target || !pathExistsSync(target)) {
+    // Another version is installed, or the recorded bundle is gone. In the
+    // second case, if ANY version of the extension is still there, this is an
+    // update in flight, not an uninstall — re-point state.json at the newest
+    // one and keep serving hooks.
+    const newest = installed || findNewestExtensionHook(recorded, isUserPrompt);
     if (newest) {
       target = newest.hookPath;
       try {
@@ -259,6 +280,7 @@ module.exports = {
   selfDestruct,
   compareVersions,
   findNewestExtensionHook,
+  findInstalledHook,
   SELF_IDENTIFIERS,
   main
 };
