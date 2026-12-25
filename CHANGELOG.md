@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.11.4] - 2026-12-25
+
+### Fixed
+- **An update reaches running sessions as soon as VS Code has installed it.** The hooks kept running the old version until a window restarted its extensions, so a fixed "needs you" mark could stay wrong for hours after the update. They now run the version VS Code has installed. Going back to an older version works the same way. What runs inside a VS Code window (toasts, sounds, the two-hour check) still changes with "Restart Extensions".
+- **A web address no longer shows up as the open question.** The saved text of a question (`detail`) took the "?" in a link like `/?map=...` for a question mark. Marks don't change, only their text.
+
 ## [3.11.3] - 2026-12-25
 
 ### Changed

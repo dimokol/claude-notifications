@@ -1303,6 +1303,7 @@ var require_declared_status = __commonJS({
   "lib/declared-status.js"(exports2, module2) {
     var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
     var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))[\s*_`.]*$/i;
+    var ASKS = /\?(?![\w=&./?])/;
     var ENDS_WITH_QUESTION = /\?[\s*_)"'`\u201d]*$/;
     var QUESTION_MARKER = /^[\s*_#>-]*\u2753|\?[\s*_)"'`\u201d(]*(i['\u2019]?d? recommend|i['\u2019]d (say|let|go|do|pick|keep|leave|wait)\b|recommended\b|my pick\b|\u27a1)/i;
     var ERRAND = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\bopen on your side\b|\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b/i;
@@ -1323,19 +1324,19 @@ var require_declared_status = __commonJS({
       return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(l)) || lines(text).find((l) => QUESTION_MARKER.test(l)) || !declared && lines(text).find((l) => ERRAND.test(l)) || "";
     }
     function questionPart(line, max) {
-      const at = line.indexOf("?");
+      const at = line.search(ASKS);
       if (at < max) return line;
       const before = [...line.slice(0, at).matchAll(/[.!][*_)"'`\u201d]*\s+/g)].pop();
       return before ? line.slice(before.index + before[0].length) : line;
     }
-    module2.exports = { parseStatus, leftForHim, questionPart };
+    module2.exports = { parseStatus, leftForHim, questionPart, ASKS };
   }
 });
 
 // lib/stop-classifier.js
 var require_stop_classifier = __commonJS({
   "lib/stop-classifier.js"(exports2, module2) {
-    var { parseStatus, leftForHim, questionPart } = require_declared_status();
+    var { parseStatus, leftForHim, questionPart, ASKS } = require_declared_status();
     var MAX_DETAIL = 120;
     var AGENT_CHAT_POST = "mcp__agent-chat__post";
     var AGENT_CHAT_INBOX = "mcp__agent-chat__inbox";
@@ -1482,7 +1483,7 @@ var require_stop_classifier = __commonJS({
       return "";
     }
     function askOf(body) {
-      return leftForHim(body, true) || body.split("\n").reverse().find((l) => l.includes("?")) || leftForHim(body) || firstLine(body) || "needs you";
+      return leftForHim(body, true) || body.split("\n").reverse().find((l) => ASKS.test(l)) || leftForHim(body) || firstLine(body) || "needs you";
     }
     function classifyStop2(payload, entries, opts = {}) {
       const p = payload && typeof payload === "object" ? payload : {};

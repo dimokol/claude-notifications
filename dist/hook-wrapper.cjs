@@ -154,11 +154,12 @@ function compareVersions(a, b) {
   }
   return 0;
 }
-function findNewestExtensionHook(recordedPath, isUserPrompt, fsLike = fs) {
+var VERSION_DIR_PREFIX = "dimokol.claude-notifications-";
+function findNewestExtensionHook(recordedPath, isUserPrompt, fsLike = fs, skip = () => false) {
   if (typeof recordedPath !== "string" || recordedPath === "") return null;
   try {
     const extRoot = path.dirname(path.dirname(path.dirname(recordedPath)));
-    const prefix = "dimokol.claude-notifications-";
+    const prefix = VERSION_DIR_PREFIX;
     const file = isUserPrompt ? "hook-user-prompt.js" : "hook.js";
     let entries;
     try {
@@ -168,7 +169,7 @@ function findNewestExtensionHook(recordedPath, isUserPrompt, fsLike = fs) {
     }
     const candidates = [];
     for (const e of entries) {
-      if (!e.isDirectory() || !e.name.startsWith(prefix)) continue;
+      if (!e.isDirectory() || !e.name.startsWith(prefix) || skip(path.join(extRoot, e.name))) continue;
       const hookPath = path.join(extRoot, e.name, "dist", file);
       let exists = false;
       try {
@@ -185,6 +186,19 @@ function findNewestExtensionHook(recordedPath, isUserPrompt, fsLike = fs) {
     return null;
   }
 }
+function findInstalledHook(recordedPath, isUserPrompt) {
+  if (typeof recordedPath !== "string" || recordedPath === "") return null;
+  const recordedDir = path.dirname(path.dirname(recordedPath));
+  if (!path.basename(recordedDir).startsWith(VERSION_DIR_PREFIX)) return null;
+  let obsolete = {};
+  try {
+    obsolete = JSON.parse(fs.readFileSync(path.join(path.dirname(recordedDir), ".obsolete"), "utf8")) || {};
+  } catch (_) {
+  }
+  const skip = (dir) => obsolete[path.basename(dir)] === true || !pathExistsSync(path.join(dir, "dist", "hook.js")) || !pathExistsSync(path.join(dir, "dist", "hook-user-prompt.js"));
+  const installed = findNewestExtensionHook(recordedPath, isUserPrompt, fs, skip);
+  return installed && installed.dir !== recordedDir ? installed : null;
+}
 function main() {
   if (shouldSkipForHost(process.env)) process.exit(0);
   const stateFile = path.join(__dirname, "state.json");
@@ -196,16 +210,23 @@ function main() {
     process.exit(0);
   }
   let target = isUserPrompt ? state.extensionUserPromptHookPath : state.extensionHookPath;
-  if (!target || !pathExistsSync(target)) {
-    const recorded = state.extensionHookPath || state.extensionUserPromptHookPath || "";
-    const newest = findNewestExtensionHook(recorded, isUserPrompt);
+  const recorded = state.extensionHookPath || state.extensionUserPromptHookPath || "";
+  const installed = findInstalledHook(recorded, isUserPrompt);
+  if (installed || !target || !pathExistsSync(target)) {
+    const newest = installed || findNewestExtensionHook(recorded, isUserPrompt);
     if (newest) {
       target = newest.hookPath;
       try {
         state.extensionHookPath = path.join(newest.dir, "dist", "hook.js");
         state.extensionUserPromptHookPath = path.join(newest.dir, "dist", "hook-user-prompt.js");
         state.extensionVersion = newest.version;
-        fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+        const tmp = `${stateFile}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+        try {
+          fs.renameSync(tmp, stateFile);
+        } catch (_) {
+          fs.rmSync(tmp, { force: true });
+        }
       } catch (_) {
       }
     } else {
@@ -241,6 +262,7 @@ module.exports = {
   selfDestruct,
   compareVersions,
   findNewestExtensionHook,
+  findInstalledHook,
   SELF_IDENTIFIERS,
   main
 };
