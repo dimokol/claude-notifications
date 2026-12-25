@@ -189,7 +189,9 @@ vscode.commands.registerCommand('claudeNotifications.testNotification', () => cm
 
   // Waits nothing can end turn to needs-you after two hours.
   const staleTimer = setInterval(() => {
-    for (const id of sweepStaleWaits()) log.appendLine(`Stale wait, now needs-you: ${id}`);
+    sweepStaleWaits()
+      .then(ids => ids.forEach(id => log.appendLine(`Stale wait, now needs-you: ${id}`)))
+      .catch(err => log.appendLine(`Stale wait check failed: ${err.message}`));
   }, 5 * 60 * 1000);
   context.subscriptions.push({ dispose: () => clearInterval(staleTimer) });
 

@@ -81,3 +81,17 @@ test('prWaitsOn: CI running is someone else, CI failing or changes requested is 
   assert.equal(prWaitsOn({ statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE' }], reviewDecision: 'REVIEW_REQUIRED' }), 'him');
   assert.equal(prWaitsOn({ reviewDecision: 'CHANGES_REQUESTED' }), 'him');
 });
+
+test('work from before a handoff belongs to the fresh tab, work after it still counts', async () => {
+  const dir = repo();
+  fs.writeFileSync(path.join(dir, 'a.txt'), '4'); g(dir, 'commit', '-qam', 'local');
+  g(dir, 'worktree', 'add', '-q', '../proj--wt-x');
+  fs.writeFileSync(path.join(dir, 'a.txt'), '5');
+  const all = [edit(path.join(dir, 'a.txt')), bash('git commit -m y', dir), bash('git worktree add ../proj--wt-x', dir), ...prEntries('https://github.com/o/r/pull/7')];
+  const openPr = ghPr({ state: 'OPEN' });
+  assert.equal((await leftOpen(transcript(...all), openPr)).on, 'him', 'without a handoff all of it is open');
+  const handoff = Date.parse('2020-01-01T00:00:01Z');
+  assert.equal(await leftOpen(transcript(...all), { ...openPr, since: handoff }), null);
+  const later = { ...edit(path.join(dir, 'a.txt')), timestamp: '2020-01-01T00:00:02Z' };
+  assert.deepEqual(await leftOpen(transcript(...all, later), { ...openPr, since: handoff }), { on: 'him', detail: '1 uncommitted file in proj' });
+});

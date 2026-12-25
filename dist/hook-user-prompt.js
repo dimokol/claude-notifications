@@ -318,6 +318,7 @@ var require_attention_state = __commonJS({
         if (Array.isArray(value) ? value.length > 0 : value) state[key] = value;
       }
       if (f.staleAt) state.staleAt = f.staleAt;
+      if (Array.isArray(f.peers) && f.peers.length > 0) state.peers = f.peers;
       state.updatedAt = new Date(now).toISOString();
       try {
         fs2.mkdirSync(path2.dirname(p), { recursive: true });

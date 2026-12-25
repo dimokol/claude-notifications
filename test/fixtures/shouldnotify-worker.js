@@ -5,6 +5,6 @@ if (mode === 'prompt') {
   advanceOnPrompt(workspaceRoot, sessionId);
   process.send({ notify: null });
 } else {
-  const result = shouldNotify(workspaceRoot, sessionId, event);
-  process.send(result);
+  process.once('message', () => process.send(shouldNotify(workspaceRoot, sessionId, event), () => process.disconnect()));
+  process.send('ready');
 }
