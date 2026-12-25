@@ -2,7 +2,7 @@
 
 > Project: **Claude Notifications** — VS Code extension (publisher `dimokol`, id `dimokol.claude-notifications`).
 > Repo folder on disk: `claude-notifications` (renamed from `claude-terminal-focus` on 2026-12-06).
-> Current version: **3.11.3**.
+> Current version: **3.11.4**.
 > User: solo maintainer, dev machine is macOS, target users are Claude Code users on macOS / Windows / Linux.
 
 This file is the entry point for any Claude / AI coding agent working in this repo. Read it before touching code or doing release work.
@@ -53,7 +53,7 @@ repo root
 │   └── sounds.js             # Cross-platform sound playback.
 │
 ├── bin/
-│   ├── hook-wrapper.cjs      # Stable-location wrapper invoked by Claude Code's hook subsystem. Detects extension-uninstalled and self-destructs. Bundled to dist/.
+│   ├── hook-wrapper.cjs      # Stable-location wrapper invoked by Claude Code's hook subsystem. Runs the version VS Code has installed (skips those in `.obsolete`), so an update reaches the hooks without a restart. Detects extension-uninstalled and self-destructs. Bundled to dist/.
 │   └── win-click-handler.js  # Launcher invoked by Windows shell when the user clicks the OS toast. Bundled to dist/.
 │
 ├── test/                     # node:test unit tests for state-paths and stage-dedup. Run with `npm test`.
