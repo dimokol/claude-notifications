@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.11.3] - 2026-12-25
+
+### Changed
+- **Under a status line, only a question marks a session "needs you".** Wording like "still with you" or "a list is waiting for you" no longer overrules `Status: waiting on ...` or `Status: done`. In 14 of 14 real replies it was about another session or another place, and the wrong mark then stayed until the next prompt. Sessions that write no status line keep the old check.
+
+### Fixed
+- **The saved text of an open question shows the question.** `detail` in `~/.claude-shared/session-attention/<id>.json` starts at the sentence that asks when that sentence stands past the first 120 characters of its line, and a question goes before other lines that need you.
+
 ## [3.11.2] - 2026-12-25
 
 ### Fixed
