@@ -135,6 +135,19 @@ test('the detail shows the question, also when it stands far into its line', () 
   assert.ok(classifyStop(stop(`${two}\n\nStatus: needs you`), []).detail.startsWith('1. **How do the hits feel?**'));
 });
 
+test('the detail is a question, not a "?" inside a web address', () => {
+  const url = 'H: http://localhost:3035/tar/?map=tsabuka&layout=short&ghostlook=h';
+  const { detail } = classifyStop(stop(`Which one should the ghost have, G or H?\n\nG: http://localhost:3035/tar/?map=tsabuka\n${url}\n\nReload the page first.\n\nStatus: needs you`), []);
+  assert.equal(detail, 'Which one should the ghost have, G or H?');
+  // The address comes first in a long line: still cut to the sentence that asks.
+  const line = `Open http://localhost:3035/tar/?map=tsabuka&layout=short and drive one lap with the ghost on, then one lap with the ghost off. Does it stay beside you?`;
+  assert.equal(classifyStop(stop(`${line}\n\nStatus: needs you`), []).detail, 'Does it stay beside you?');
+  // Marks around the question mark don't hide it.
+  for (const ask of ['**Ship it?** Both are ready.', 'Is it "done?" or not', 'Ship it (today?), or wait']) {
+    assert.equal(classifyStop(stop(`${ask}\n\nThe page is http://localhost/?a=1\n\nStatus: needs you`), []).detail, ask);
+  }
+});
+
 test('the detail is the question, not an errand line above it', () => {
   for (const ask of ['1. Ship it? I recommend yes.', '2. **Add the sentence to the README?** It says where the mark comes from.']) {
     const { detail } = classifyStop(stop(`My reply quoted the words "still with you".\n\n${ask}\n\nIt takes a minute.\n\nStatus: needs you`), []);
