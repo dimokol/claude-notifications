@@ -220,7 +220,13 @@ function main() {
         state.extensionHookPath = path.join(newest.dir, "dist", "hook.js");
         state.extensionUserPromptHookPath = path.join(newest.dir, "dist", "hook-user-prompt.js");
         state.extensionVersion = newest.version;
-        fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+        const tmp = `${stateFile}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+        try {
+          fs.renameSync(tmp, stateFile);
+        } catch (_) {
+          fs.rmSync(tmp, { force: true });
+        }
       } catch (_) {
       }
     } else {

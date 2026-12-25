@@ -280,13 +280,15 @@ function fire({ versions, recorded, obsolete, script = 'hook.cjs', broken = [] }
   delete env.OCTOSHELL_AGENT;
   const r = spawnSync(process.execPath, [path.join(wrapperDir, script)], { env, encoding: 'utf8' });
   const state = readJson(path.join(wrapperDir, 'state.json'));
+  const files = fs.readdirSync(wrapperDir).sort();
   fs.rmSync(home, { recursive: true, force: true });
-  return { ran: r.stdout, state, dirOf };
+  return { ran: r.stdout, state, files, dirOf };
 }
 
 test('a newer installed version runs at once, without a VS Code restart', () => {
-  const { ran, state, dirOf } = fire({ versions: ['3.11.2', '3.11.3'], recorded: '3.11.2', obsolete: ['3.11.2'] });
+  const { ran, state, files, dirOf } = fire({ versions: ['3.11.2', '3.11.3'], recorded: '3.11.2', obsolete: ['3.11.2'] });
   assert.equal(ran, '3.11.3 hook.js');
+  assert.deepEqual(files, ['hook.cjs', 'state.json']);
   assert.equal(state.extensionVersion, '3.11.3');
   assert.equal(state.extensionHookPath, path.join(dirOf('3.11.3'), 'dist', 'hook.js'));
   assert.equal(state.extensionUserPromptHookPath, path.join(dirOf('3.11.3'), 'dist', 'hook-user-prompt.js'));
