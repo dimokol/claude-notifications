@@ -43,7 +43,8 @@ const { shouldSkipForHost } = require('./lib/host-optout');
 const { classifyStop, pendingMail } = require('./lib/stop-classifier');
 const { staleAt } = require('./lib/stale-waits');
 const { leftOpen } = require('./lib/close-check');
-const { peerGone } = require('./lib/peer-status');
+const { allGone, openPeersIn } = require('./lib/peer-status');
+const { handedOffAt } = require('./lib/handoff');
 const { readTurnEntries } = require('./lib/transcript-turn');
 const { readAttentionState, writeAttentionState, shouldNotifyTransition } = require('./lib/attention-state');
 const { logTransition } = require('./lib/attention-log');
@@ -298,14 +299,21 @@ function findClaudePid(chain, configDir) {
       const mail = pendingMail(entries, before && Array.isArray(before.mail) ? before.mail : []);
       next = { openAsk: false, mail, ...classifyStop(hookInput, entries, { mail, declares: !!(before && before.declares), openAsk: !!(before && before.openAsk) }) };
       // Nobody is left to answer: it's his move.
-      if (next.reason === 'peer' && mail.every(m => peerGone(m.to))) {
+      if (next.reason === 'peer' && await allGone(mail.map(m => m.to))) {
         next = { ...next, state: 'needs-you', reason: 'peer-gone', detail: `${mail[mail.length - 1].to} closed without answering` };
       }
-      // No task, cron or peer can end this wait, so it doesn't stay quiet forever.
-      if (next.reason === 'said') next.staleAt = staleAt(hookStartedAt);
+      const handedOff = handedOffAt(sessionId);
+      // No task, cron or mail of its own can end this wait, so it doesn't stay
+      // quiet forever. Two exceptions: it names an agent-chat session that is
+      // still open, or a fresh tab took the work over and he hasn't written here since.
+      const promptAt = entries.length > 0 ? Date.parse(entries[0].timestamp) : 0;
+      if (next.reason === 'said' && !(handedOff > promptAt)) {
+        next.staleAt = staleAt(hookStartedAt);
+        next.peers = await openPeersIn(next.detail);
+      }
       // "I'm finished" is a claim; check it before drawing the close mark.
       if (next.state === 'done' && transcriptPath) {
-        const left = await leftOpen(transcriptPath).catch(() => null);
+        const left = await leftOpen(transcriptPath, { since: handedOff }).catch(() => null);
         if (left) next = { ...next, state: left.on === 'him' ? 'needs-you' : 'waiting', reason: left.on === 'him' ? 'left-open' : 'pr', detail: left.detail.slice(0, 120) };
       }
     } else {

@@ -1,6 +1,11 @@
 # Changelog
 
-## [Unreleased]
+## [3.11.2] - 2026-12-25
+
+### Fixed
+- **A wait on an open agent-chat session has no two-hour limit.** When `Status: waiting on ...` names a session that is still open, here or on another machine, its message can wake the tab, so the tab stays on waiting. It needs you once two hours have passed and every session it names has closed.
+- **A session that handed its work to a fresh one isn't marked for that work.** Uncommitted files, unpushed commits, worktrees and PRs from before the handoff belong to the new session, so "done" stays done. Work done after the handoff still counts. This reads the confirmations in `~/.claude-shared/state/handoffs/acks`; without that folder nothing changes.
+- **A question followed by "I'd say yes" or "I'd let ..." counts as a question.** Under `Status: done` or `Status: waiting on ...` the session now needs you, as it already did with "I recommend yes".
 
 ## [3.11.1] - 2026-12-24
 

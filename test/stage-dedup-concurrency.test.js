@@ -31,8 +31,8 @@ if (mode === 'prompt') {
   advanceOnPrompt(workspaceRoot, sessionId);
   process.send({ notify: null });
 } else {
-  const result = shouldNotify(workspaceRoot, sessionId, event);
-  process.send(result);
+  process.once('message', () => process.send(shouldNotify(workspaceRoot, sessionId, event), () => process.disconnect()));
+  process.send('ready');
 }
 `);
 }
@@ -41,22 +41,30 @@ function mkTmpWorkspace() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'sd-conc-'));
 }
 
-function runConcurrent(workspaceRoot, sessionId, event, count) {
+// Every worker loads first and they all start on one signal. Without that, a
+// loaded Mac spread 50 starts over more than 3 s, and a late one was rightly
+// a new stage (STAGE_ESCAPE_VALVE_MS): a failure of the test, not of the lock.
+function runEvents(workspaceRoot, sessionId, events) {
   return new Promise((resolve) => {
     const results = [];
+    let ready = 0;
     let done = 0;
-    const workers = [];
-    for (let i = 0; i < count; i++) {
-      const w = fork(WORKER_SCRIPT, [workspaceRoot, sessionId, event], { silent: true });
-      workers.push(w);
-      w.on('message', (msg) => results.push(msg));
+    const workers = events.map(event => fork(WORKER_SCRIPT, [workspaceRoot, sessionId, event], { silent: true }));
+    for (const w of workers) {
+      w.on('message', (msg) => {
+        if (msg !== 'ready') { results.push(msg); return; }
+        ready++;
+        if (ready === workers.length) for (const each of workers) each.send('go');
+      });
       w.on('exit', () => {
         done++;
-        if (done === count) resolve(results);
+        if (done === workers.length) resolve(results);
       });
     }
   });
 }
+
+const runConcurrent = (workspaceRoot, sessionId, event, count) => runEvents(workspaceRoot, sessionId, Array(count).fill(event));
 
 test('CONCURRENCY: 50 simultaneous shouldNotify calls for a new session yield exactly ONE notify=true', async () => {
   ensureWorker();
@@ -106,15 +114,7 @@ test('CONCURRENCY: mixed Stop+Notification burst — only ONE notify=true', asyn
   // 10 Stop and 10 Notification workers in parallel — the realistic
   // worst case for Claude Code's Stop+Notification burst.
   const events = [...Array(10).fill('completed'), ...Array(10).fill('waiting')];
-  const results = await new Promise((resolve) => {
-    const out = [];
-    let done = 0;
-    for (const ev of events) {
-      const w = fork(WORKER_SCRIPT, [root, sessionId, ev], { silent: true });
-      w.on('message', (msg) => out.push(msg));
-      w.on('exit', () => { done++; if (done === events.length) resolve(out); });
-    }
-  });
+  const results = await runEvents(root, sessionId, events);
 
   const notifyTrueCount = results.filter(r => r && r.notify === true).length;
   assert.equal(notifyTrueCount, 1, `mixed Stop/Notification burst should yield exactly one notify=true, got ${notifyTrueCount}`);

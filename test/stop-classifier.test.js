@@ -94,6 +94,16 @@ test('a quiet status under a question or an errand of his is raised', () => {
   }
 });
 
+test('a question answered with "I\'d say" or "I\'d let" is a question to him too', () => {
+  // 2026-12-24 20:57: drawn as done, with two open questions (names changed).
+  const real = [
+    "2. That value is the library's default. Do you want someone to look that up? I'd say yes, before anyone builds a fix.",
+    '1. Can `TabOne` or `TabTwo` commit them? I\u2019d let `TabOne` do it. Tell them in their tab.',
+  ];
+  for (const m of real) assert.equal(mark(`${m}\n\nReply ok and I'll close this session.\n\nStatus: done`), 'needs-you/raised', m);
+  assert.equal(mark("Why did it fail? I'd forgotten the flag.\n\nIt passes now.\n\nStatus: done"), 'done/declared');
+});
+
 test('a request in another tab, or a sentence about one, does not overrule a quiet status', () => {
   // The four false marks of 2026-12-24. Three times he asked why the tab needed him.
   const real = [
