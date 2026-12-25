@@ -1305,10 +1305,7 @@ var require_declared_status = __commonJS({
     var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))[\s*_`.]*$/i;
     var ENDS_WITH_QUESTION = /\?[\s*_)"'`\u201d]*$/;
     var QUESTION_MARKER = /^[\s*_#>-]*\u2753|\?[\s*_)"'`\u201d(]*(i['\u2019]?d? recommend|i['\u2019]d (say|let|go|do|pick|keep|leave|wait)\b|recommended\b|my pick\b|\u27a1)/i;
-    var STILL_WITH_HIM = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\bopen on your side\b/i;
-    var NEEDS_HIM = /\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b/i;
-    var IN_OTHER_TAB = /\b(another|other) (tab|session)s?\b((?!\b(but|and|while)\b)[^.!?;,])*?\b(wait(s|ing)? (for|on)|still (with|on|for)) you\b|\b(wait(s|ing)? (for|on)|still (with|on|for)) you in (its|their|another|the other|the `[^`]+`)( own)? (tab|session)s?\b/gi;
-    var QUOTED = /`[^`]*`|(?<!\w)"[^"]*"(?!\w)|\u201c[^\u201d]*\u201d/g;
+    var ERRAND = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\bopen on your side\b|\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b/i;
     function parseStatus(msg) {
       const all = typeof msg === "string" ? msg.trimEnd() : "";
       const withoutTip = (t) => t.replace(TIP_BLOCK, "").trimEnd();
@@ -1323,17 +1320,22 @@ var require_declared_status = __commonJS({
       const text = body.replace(/```[\s\S]*?```/g, "").trimEnd();
       const lines = (t) => t.split("\n").map((l) => l.trim()).filter(Boolean);
       const lastParagraph = text.split(/\n\s*\n/).pop();
-      const isErrand = (l) => STILL_WITH_HIM.test(l) || !declared && NEEDS_HIM.test(l);
-      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(l)) || lines(text).find((l) => QUESTION_MARKER.test(l) || isErrand(l.replace(IN_OTHER_TAB, "").replace(QUOTED, ""))) || "";
+      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(l)) || lines(text).find((l) => QUESTION_MARKER.test(l)) || !declared && lines(text).find((l) => ERRAND.test(l)) || "";
     }
-    module2.exports = { parseStatus, leftForHim };
+    function questionPart(line, max) {
+      const at = line.indexOf("?");
+      if (at < max) return line;
+      const before = [...line.slice(0, at).matchAll(/[.!][*_)"'`\u201d]*\s+/g)].pop();
+      return before ? line.slice(before.index + before[0].length) : line;
+    }
+    module2.exports = { parseStatus, leftForHim, questionPart };
   }
 });
 
 // lib/stop-classifier.js
 var require_stop_classifier = __commonJS({
   "lib/stop-classifier.js"(exports2, module2) {
-    var { parseStatus, leftForHim } = require_declared_status();
+    var { parseStatus, leftForHim, questionPart } = require_declared_status();
     var MAX_DETAIL = 120;
     var AGENT_CHAT_POST = "mcp__agent-chat__post";
     var AGENT_CHAT_INBOX = "mcp__agent-chat__inbox";
@@ -1480,7 +1482,7 @@ var require_stop_classifier = __commonJS({
       return "";
     }
     function askOf(body) {
-      return leftForHim(body) || body.split("\n").reverse().find((l) => l.includes("?")) || firstLine(body) || "needs you";
+      return leftForHim(body, true) || body.split("\n").reverse().find((l) => l.includes("?")) || leftForHim(body) || firstLine(body) || "needs you";
     }
     function classifyStop2(payload, entries, opts = {}) {
       const p = payload && typeof payload === "object" ? payload : {};
@@ -1489,12 +1491,13 @@ var require_stop_classifier = __commonJS({
       const { status, what, body } = parseStatus(msg);
       const declares = !!(opts.declares || status);
       const result = (state, reason, detail, more) => ({ state, reason, detail: cap(detail), ...declares && { declares }, ...more });
-      if (status === "needs-you") return result("needs-you", "stop", askOf(body), { openAsk: true });
+      const needsHim = (reason, line) => result("needs-you", reason, questionPart(line, MAX_DETAIL), { openAsk: true });
+      if (status === "needs-you") return needsHim("stop", askOf(body));
       const carried = carriedAsk(msg, turn, !!opts.openAsk);
-      if (carried) return result("needs-you", "stop", carried, { openAsk: true });
+      if (carried) return needsHim("stop", carried);
       const left = leftForHim(body, !!status);
-      if (left) return result("needs-you", status ? "raised" : "undeclared", left, { openAsk: true });
-      if (!status && declares) return result("needs-you", "undeclared", firstLine(body), { openAsk: true });
+      if (left) return needsHim(status ? "raised" : "undeclared", left);
+      if (!status && declares) return needsHim("undeclared", firstLine(body));
       const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
       const crons = Array.isArray(p.session_crons) ? p.session_crons : [];
       if (tasks.length > 0 || crons.length > 0) {

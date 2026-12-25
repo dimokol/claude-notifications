@@ -83,12 +83,8 @@ test('a session that never wrote a line keeps the waits that need no wording', (
   assert.equal(mark('Should I push?', [], task), 'needs-you/undeclared');
 });
 
-test('a quiet status under a question or an errand of his is raised', () => {
-  const real = [
-    '**Still with you:**\n- **Achilleas:** send the reply about the sandbox.', // c94a83a7, 2026-12-23 16:10
-    'Two things still wait for you at the PC, when it suits you:\n- PCDesk is asking for your yes.', // 698d6543, 16:00
-  ];
-  for (const m of [...real, 'Built.\n\nShould I push?', '\u2753 **Q1** - Which one?\n\u27a1\ufe0f A\n\nThe build runs.', 'Ship it? I recommend yes.\n\nThe build runs.']) {
+test('a quiet status under a question is raised', () => {
+  for (const m of ['Built.\n\nShould I push?', '\u2753 **Q1** - Which one?\n\u27a1\ufe0f A\n\nThe build runs.', 'Ship it? I recommend yes.\n\nThe build runs.']) {
     assert.equal(mark(`${m}\n\nStatus: waiting on the build`, [], task), 'needs-you/raised', m);
     assert.equal(mark(`${m}\n\nStatus: done`), 'needs-you/raised', m);
   }
@@ -104,15 +100,21 @@ test('a question answered with "I\'d say" or "I\'d let" is a question to him too
   assert.equal(mark("Why did it fail? I'd forgotten the flag.\n\nIt passes now.\n\nStatus: done"), 'done/declared');
 });
 
-test('a request in another tab, or a sentence about one, does not overrule a quiet status', () => {
-  // The four false marks of 2026-12-24. Three times he asked why the tab needed him.
+test('something that waits for him elsewhere does not overrule a quiet status', () => {
+  // Real replies marked "needs you" by their wording, 2026-12-23 to 25 (shortened). None had
+  // anything to answer in its own tab.
   const real = [
-    "**The PC still needs two things from you:** the yes in the `harness-pc` tab, because it won't take my word for yours, and every Claude window there closed when we get to the install. I'll tell you when.", // ebb0a82a, 10:23
-    "I haven't changed anything myself, since `StatusLineMark` owns that fix. The new wording needs your OK, and I asked it to get that from you in its own tab.\n\nFrom now on I'll use \"needs you\" here only when this tab is stuck without you.", // ebb0a82a, 10:38
-    '**Why it came on:** the mark has a rule that switches it to "needs you" if any sentence in the message sounds like a request to you. It picked up "The new wording needs your OK", which was about the `StatusLineMark` tab, not this one.\n\nFor this tab, go by the status line at the end of my message.', // ebb0a82a, 10:39
-    "I suggested clearer wording: \"needs you\" only when the session can't go on or finish without you. Any change to the rule still needs your OK, in that session.\n\nNothing is left for me here, so this tab closes now.", // fed61cd5, 10:38
+    // "Nothing here needs you right now" stood below it, and seven later stops repeated the mark.
+    '- **Disk:** 13 GB free. The scratch folder is the biggest one I found. It has a clean-up list waiting for you, since you asked it not to remove anything.\n\nNothing here needs you right now.', // 6c66107c, 12-25 09:00
+    'The account is at 98%, so its extra reset is also waiting for you.', // 6c66107c, 12-24 17:17
+    '**Still with you:**\n- **Achilleas:** send the reply about the sandbox. It\'s in the "Sandbox" tab.', // c94a83a7, 12-23 16:10
+    'Two things still wait for you at the PC, when it suits you:\n- PCDesk is asking for your yes.', // 698d6543, 12-23 16:00
+    "**Two other tabs last told me they're waiting for you:**\n- **`invoices`:** the plan is ready.", // 307261f7, 12-24 14:30
+    '- Lines like "needs your OK" no longer count. A question to you, or a "still with you" line, still does.', // cbf1478c, 12-24 13:37
+    "**The PC still needs two things from you:** the yes in the `harness-pc` tab, because it won't take my word for yours, and every Claude window there closed.", // ebb0a82a, 12-24 12:23
+    "I haven't changed anything myself, since `StatusLineMark` owns that fix. The new wording needs your OK, and I asked it to get that from you in its own tab.", // ebb0a82a, 12-24 12:38
   ];
-  for (const m of [...real, 'It needs your go.']) {
+  for (const m of real) {
     assert.equal(mark(`${m}\n\nStatus: waiting on the PC`, [], task), 'waiting/background', m);
     assert.equal(mark(`${m}\n\nStatus: done`), 'done/declared', m);
     // The same from an earlier stop, after a wake-up.
@@ -120,36 +122,25 @@ test('a request in another tab, or a sentence about one, does not overrule a qui
   }
 });
 
-test('an errand phrase inside quotes or code is talk about the phrase, not an errand', () => {
-  // Two false marks of 2026-12-24, both from a session that explained this very rule.
-  const real = [
-    '- Lines like "needs your OK" or "two things from you" no longer turn "waiting" or "done" into "needs you". A question to you, or a "still with you" line, still does.', // cbf1478c, 11:37
-    'There was no question for you in that reply. The "Open question" line was a mistake: my own text quoted "still with you", and the hook read that as an errand for you.', // cbf1478c, 12:29
-  ];
-  for (const m of [...real, 'The regex matches \u201cstill with you\u201d.', 'It looks for `waiting on you` in the text.']) {
-    assert.equal(mark(`${m}\n\nStatus: waiting on the build`, [], task), 'waiting/background', m);
-    assert.equal(mark(`${m}\n\nStatus: done`), 'done/declared', m);
+test('the detail shows the question, also when it stands far into its line', () => {
+  // 677344bf, 2026-12-24 02:07. The mod open-question finds the reply by this text, so it stays a piece of it.
+  const line = "One thing to know: I raised the script time limit to 15 seconds on the first account and the second only. I haven't checked the third one's settings, so the warning may come back. **Do you want me to make the same change there?** I recommend yes.";
+  for (const status of ['needs you', 'waiting on the build']) {
+    const { detail } = classifyStop(stop(`${line}\n\nThe build runs.\n\nStatus: ${status}`, task), []);
+    assert.equal(detail, '**Do you want me to make the same change there?** I recommend yes.');
+    assert.ok(line.includes(detail));
   }
-  // Quotes elsewhere on the line hide nothing.
-  for (const m of ['**Still with you:** the "Publish" button.', 'The "beta" and the "stable" release are still waiting on you.', 'The 27" screen is still with you, the 24" one is here.']) {
-    assert.equal(mark(`${m}\n\nStatus: done`), 'needs-you/raised', m);
-  }
+  // A question he can already see keeps its line whole, also with a second one further in.
+  const two = '1. **How do the hits feel?** A cone you hit head on often falls within a metre or so, and then the car drives over it without slowing. Is that right, or should it fly further?';
+  assert.ok(classifyStop(stop(`${two}\n\nStatus: needs you`), []).detail.startsWith('1. **How do the hits feel?**'));
 });
 
-test('a line that says another tab waits for him is not an errand here', () => {
-  const real = [
-    "**Two other tabs last told me they're waiting for you:**\n- **`invoices`:** the plan is ready.", // 307261f7, 2026-12-24 12:30
-    "- **`invoices`:** as far as I know, it's still waiting for you in its tab. You choose who issues them.", // 307261f7, 12:40
-    '- **"fix the other-tab mark"** makes the hook ignore a line that says another tab is waiting for you.', // 284ab72a, 14:28
-  ];
-  for (const m of [...real, 'The yes is still with you in the `harness-pc` tab.', 'Another session is waiting on you.']) {
-    assert.equal(mark(`${m}\n\nStatus: waiting on the deploy`, [], task), 'waiting/background', m);
-    assert.equal(mark(`${m}\n\nStatus: done`), 'done/declared', m);
+test('the detail is the question, not an errand line above it', () => {
+  for (const ask of ['1. Ship it? I recommend yes.', '2. **Add the sentence to the README?** It says where the mark comes from.']) {
+    const { detail } = classifyStop(stop(`My reply quoted the words "still with you".\n\n${ask}\n\nIt takes a minute.\n\nStatus: needs you`), []);
+    assert.equal(detail, ask);
   }
-  // His errand here still counts, also next to one elsewhere.
-  for (const m of ['Two things still wait for you at the PC:\n- the yes.', 'It is still waiting for you in this tab.', 'The other tabs are done, the key is still with you.', 'The other tabs are done but the key is still with you.', 'Another tab is waiting for you. The key is still with you.']) {
-    assert.equal(mark(`${m}\n\nStatus: done`), 'needs-you/raised', m);
-  }
+  assert.equal(classifyStop(stop('Both are built.\n\nThe key is still with you.\n\nStatus: needs you'), []).detail, 'The key is still with you.');
 });
 
 test('without a status line the wider wording still counts', () => {
