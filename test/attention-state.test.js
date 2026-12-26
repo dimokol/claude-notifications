@@ -69,6 +69,17 @@ test('a repeated Stop-derived state (wake-up turns with no prompt between) stays
   assert.equal(shouldNotifyTransition(s('needs-you', 'stop'), s('done', 'declared')), true);
 });
 
+test('a new question after the old one was settled is news', () => {
+  const asks = (...texts) => ({ openAsk: true, asks: texts.map(text => ({ text, holds: true })) });
+  const working = { state: 'working', reason: 'prompt', ...asks('The Pixel?') };
+  const next = (...texts) => ({ state: 'needs-you', reason: 'stop', ...asks(...texts) });
+  assert.equal(shouldNotifyTransition(working, next('The folders?')), true);
+  assert.equal(shouldNotifyTransition(working, next('The Pixel?')), false);
+  // Still open next to a new one: not told apart from the same question in other words.
+  assert.equal(shouldNotifyTransition(working, next('The Pixel?', 'Is the Pixel free?')), false);
+  assert.equal(shouldNotifyTransition({ ...working, asks: undefined }, next('The folders?')), false, 'a file from 3.11.4');
+});
+
 test('permission and question repeats are left to stage dedup (back-to-back questions must notify)', () => {
   const s = (state, reason) => ({ state, reason });
   assert.equal(shouldNotifyTransition(s('needs-you', 'question'), s('needs-you', 'question')), true);

@@ -1303,6 +1303,9 @@ var require_declared_status = __commonJS({
   "lib/declared-status.js"(exports2, module2) {
     var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
     var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))[\s*_`.]*$/i;
+    var EARLIER_QUESTION = /^[\s*_`]*(settled|can wait)[*_]*:[\s*_`]*(\S.*?)[\s*_`]*$/i;
+    var NO_QUESTION = /^(none|nothing|n\/a)\b/i;
+    var ON_HIM = /^(you|your (answer|go|ok|okay|reply|decision|choice|pick|call|word))\b(?!.*\b(tab|session)\b)/i;
     var ASKS = /\?(?![\w=&./?])/;
     var ENDS_WITH_QUESTION = /\?[\s*_)"'`\u201d]*$/;
     var QUESTION_MARKER = /^[\s*_#>-]*\u2753|\?[\s*_)"'`\u201d(]*(i['\u2019]?d? recommend|i['\u2019]d (say|let|go|do|pick|keep|leave|wait)\b|recommended\b|my pick\b|\u27a1)/i;
@@ -1313,9 +1316,19 @@ var require_declared_status = __commonJS({
       for (const text of [all, withoutTip(all)]) {
         const at = text.lastIndexOf("\n") + 1;
         const m = STATUS_LINE.exec(text.slice(at));
-        if (m) return { status: m[1] ? "needs-you" : m[3] ? "done" : "waiting", what: m[2] || "", body: withoutTip(text.slice(0, at).trimEnd()) };
+        if (m) return { status: m[1] ? "needs-you" : m[3] ? "done" : "waiting", what: m[2] || "", ...earlierQuestions(withoutTip(text.slice(0, at).trimEnd())) };
       }
-      return { status: "", what: "", body: withoutTip(all) };
+      return { status: "", what: "", settled: "", canWait: "", body: withoutTip(all) };
+    }
+    function earlierQuestions(body) {
+      const said = { settled: "", canWait: "" };
+      for (; ; ) {
+        const at = body.lastIndexOf("\n") + 1;
+        const m = EARLIER_QUESTION.exec(body.slice(at));
+        if (!m) return { ...said, body };
+        if (!NO_QUESTION.test(m[2])) said[/^s/i.test(m[1]) ? "settled" : "canWait"] = m[2];
+        body = body.slice(0, at).trimEnd();
+      }
     }
     function leftForHim(body, declared = false) {
       const text = body.replace(/```[\s\S]*?```/g, "").trimEnd();
@@ -1329,15 +1342,19 @@ var require_declared_status = __commonJS({
       const before = [...line.slice(0, at).matchAll(/[.!][*_)"'`\u201d]*\s+/g)].pop();
       return before ? line.slice(before.index + before[0].length) : line;
     }
-    module2.exports = { parseStatus, leftForHim, questionPart, ASKS };
+    function holdsUp({ status, what }) {
+      return status !== "waiting" || ON_HIM.test(what);
+    }
+    module2.exports = { parseStatus, leftForHim, holdsUp, questionPart, ASKS };
   }
 });
 
 // lib/stop-classifier.js
 var require_stop_classifier = __commonJS({
   "lib/stop-classifier.js"(exports2, module2) {
-    var { parseStatus, leftForHim, questionPart, ASKS } = require_declared_status();
+    var { parseStatus, leftForHim, holdsUp, questionPart, ASKS } = require_declared_status();
     var MAX_DETAIL = 120;
+    var MAX_ASKS = 20;
     var AGENT_CHAT_POST = "mcp__agent-chat__post";
     var AGENT_CHAT_INBOX = "mcp__agent-chat__inbox";
     function cap(s) {
@@ -1359,7 +1376,7 @@ var require_stop_classifier = __commonJS({
     }
     function lastReply(entries) {
       const asked = /* @__PURE__ */ new Set();
-      let at = 0;
+      let at = -1;
       entries.forEach((e, i) => {
         if (entryOrigin(e) === "human") {
           at = i;
@@ -1377,7 +1394,7 @@ var require_stop_classifier = __commonJS({
       return at;
     }
     function earlierStops(entries) {
-      const start = lastReply(entries);
+      const start = Math.max(0, lastReply(entries));
       const marked = entries.some(isStop);
       const out = [];
       let last = "";
@@ -1385,7 +1402,7 @@ var require_stop_classifier = __commonJS({
         const e = entries[i];
         const origin = entryOrigin(e);
         if (marked ? isStop(e) : origin && origin !== "human") {
-          if (last) out.push(last);
+          if (last) out.push({ text: last, at: Date.parse(e.timestamp) });
           last = "";
         } else if (e.type === "assistant" && !e.isSidechain && e.message) {
           const content = e.message.content;
@@ -1472,15 +1489,41 @@ var require_stop_classifier = __commonJS({
     function sameName(a, b) {
       return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
     }
-    function carriedAsk(msg, entries, openAsk) {
-      for (const prev of earlierStops(entries)) {
-        if (prev === msg) continue;
-        const { status, body } = parseStatus(prev);
-        if (status === "needs-you" || !status && openAsk) return askOf(body);
-        const left = leftForHim(body, !!status);
-        if (left) return left;
+    function shown(line) {
+      return cap(questionPart(line, MAX_DETAIL));
+    }
+    function savedAsks2(s) {
+      if (!s) return [];
+      if (Array.isArray(s.asks)) return s.asks.filter((q) => q && typeof q.text === "string");
+      if (!s.openAsk && !s.ask) return [];
+      return [{ text: s.ask || s.detail || "", holds: !!s.openAsk }];
+    }
+    function afterReply(asks, reply, left) {
+      let open = asks;
+      if (reply.settled) open = [];
+      if (reply.canWait) open = open.length > 0 ? open.map((q) => ({ ...q, holds: false })) : [{ text: shown(reply.canWait), holds: false }];
+      if (!left) return open;
+      const text = shown(left);
+      const same = open.find((q) => q.text === text);
+      return [...open.filter((q) => q !== same), { text, holds: holdsUp(reply) || !!(same && same.holds) }];
+    }
+    function carriedAsks(msg, entries, { openAsk, handedOff = 0, ...saved }) {
+      const outOfReach = lastReply(entries) < 0 && !(entries.length > 0 && handedOff > Date.parse(entries[0].timestamp));
+      let asks = outOfReach ? savedAsks2({ openAsk, ...saved }) : [];
+      for (const { text, at } of earlierStops(entries)) {
+        if (text === msg) continue;
+        if (handedOff > at) continue;
+        const reply = parseStatus(text);
+        const needsHim = reply.status === "needs-you" || !reply.status && openAsk;
+        asks = afterReply(asks, reply, needsHim ? askOf(reply.body) : leftForHim(reply.body, !!reply.status));
       }
-      return "";
+      return asks;
+    }
+    function asksNow(state, entries) {
+      const asks = savedAsks2(state);
+      const last = entries.filter((e) => e && e.type === "assistant" && !e.isSidechain && e.message && Array.isArray(e.message.content)).map((e) => textOf(e.message.content.filter((b) => b && b.type === "text"))).filter((t) => t.trim()).pop();
+      const reply = parseStatus(last || "");
+      return reply.settled || reply.canWait ? afterReply(asks, reply, reply.status === "needs-you" ? askOf(reply.body) : leftForHim(reply.body, true)) : asks;
     }
     function askOf(body) {
       return leftForHim(body, true) || body.split("\n").reverse().find((l) => ASKS.test(l)) || leftForHim(body) || firstLine(body) || "needs you";
@@ -1489,29 +1532,38 @@ var require_stop_classifier = __commonJS({
       const p = payload && typeof payload === "object" ? payload : {};
       const msg = typeof p.last_assistant_message === "string" ? p.last_assistant_message : "";
       const turn = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
-      const { status, what, body } = parseStatus(msg);
+      const reply = parseStatus(msg);
+      const { status, what, body } = reply;
       const declares = !!(opts.declares || status);
       const result = (state, reason, detail, more) => ({ state, reason, detail: cap(detail), ...declares && { declares }, ...more });
-      const needsHim = (reason, line) => result("needs-you", reason, questionPart(line, MAX_DETAIL), { openAsk: true });
+      const before = carriedAsks(msg, turn, opts);
+      const needsHim = (reason, line) => {
+        const text = shown(line);
+        const asks2 = [...afterReply(before, reply, "").filter((q) => q.text !== text), { text, holds: true }];
+        return result("needs-you", reason, text, { openAsk: true, ask: text, asks: asks2.slice(-MAX_ASKS) });
+      };
       if (status === "needs-you") return needsHim("stop", askOf(body));
-      const carried = carriedAsk(msg, turn, !!opts.openAsk);
-      if (carried) return needsHim("stop", carried);
-      const left = leftForHim(body, !!status);
-      if (left) return needsHim(status ? "raised" : "undeclared", left);
+      const own = leftForHim(body, !!status);
+      const asks = afterReply(before, reply, own).slice(-MAX_ASKS);
+      const newest = asks.length > 0 ? asks[asks.length - 1].text : "";
+      const held = asks.filter((q) => q.holds && q.text !== shown(own)).pop();
+      if (held) return { ...needsHim("stop", held.text), asks };
+      if (newest && (status !== "waiting" || asks.some((q) => q.holds))) return needsHim(status ? "raised" : "undeclared", newest);
       if (!status && declares) return needsHim("undeclared", firstLine(body));
+      const waiting = (reason, detail) => result("waiting", reason, detail, newest ? { ask: newest, asks } : void 0);
       const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
       const crons = Array.isArray(p.session_crons) ? p.session_crons : [];
       if (tasks.length > 0 || crons.length > 0) {
         const first = tasks.find((t) => t && t.description) || crons.find((c) => c && (c.prompt || c.description));
-        return result("waiting", "background", what || (first ? first.description || first.prompt : ""));
+        return waiting("background", what || (first ? first.description || first.prompt : ""));
       }
       if (status === "done") return result("done", "declared", firstLine(body));
       const mail = opts.mail || pendingMail2(turn);
-      if (mail.length > 0) return result("waiting", "peer", what || `reply from ${mail[mail.length - 1].to}`);
-      if (status === "waiting") return result("waiting", "said", what);
+      if (mail.length > 0) return waiting("peer", what || `reply from ${mail[mail.length - 1].to}`);
+      if (status === "waiting") return waiting("said", what);
       return result("needs-you", "undeclared", firstLine(body));
     }
-    module2.exports = { classifyStop: classifyStop2, pendingMail: pendingMail2, entryOrigin, MAX_DETAIL };
+    module2.exports = { classifyStop: classifyStop2, savedAsks: savedAsks2, asksNow, pendingMail: pendingMail2, entryOrigin, MAX_DETAIL };
   }
 });
 
@@ -1523,7 +1575,7 @@ var require_attention_state = __commonJS({
     var path2 = require("path");
     var SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
     var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
-    var STICKY = ["openAsk", "mail", "declares"];
+    var STICKY = ["openAsk", "ask", "asks", "mail", "declares"];
     var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
     var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "raised", "undeclared", "declared", "left-open", "peer-gone", "stale"]);
     function getAttentionDir() {
@@ -1566,6 +1618,7 @@ var require_attention_state = __commonJS({
       }
       if (f.staleAt) state.staleAt = f.staleAt;
       if (Array.isArray(f.peers) && f.peers.length > 0) state.peers = f.peers;
+      if (f.unansweredSince) state.unansweredSince = f.unansweredSince;
       state.updatedAt = new Date(now).toISOString();
       try {
         fs2.mkdirSync(path2.dirname(p), { recursive: true });
@@ -1579,7 +1632,10 @@ var require_attention_state = __commonJS({
     }
     function shouldNotifyTransition2(previous, next) {
       if (!next || !NOTIFY_STATES.has(next.state)) return false;
-      if (previous && previous.openAsk && next.openAsk && STOP_REASONS.has(next.reason)) return false;
+      if (previous && previous.openAsk && next.openAsk && STOP_REASONS.has(next.reason)) {
+        if (!previous.asks || !next.asks) return false;
+        return !previous.asks.some((q) => next.asks.some((n) => n.text === q.text));
+      }
       if (previous && previous.state === next.state && previous.reason === next.reason && STOP_REASONS.has(next.reason)) {
         return false;
       }
@@ -1681,7 +1737,9 @@ var require_attention_log = __commonJS({
           state: next.state,
           reason: next.reason || "",
           detail: next.detail || "",
-          tail: tailOf(lastMessage)
+          tail: tailOf(lastMessage),
+          ...next.lookup && { lookup: next.lookup }
+          // agent-chat didn't answer who is open
         };
         const file = getLogPath();
         fs2.mkdirSync(path2.dirname(file), { recursive: true });
@@ -1711,24 +1769,27 @@ var require_peer_status = __commonJS({
     function chatCli() {
       const root = process.env.AGENT_CHAT_STATE_ROOT || path2.join(os2.homedir(), ".local", "state", "agent-chat");
       const release = path2.join(root, "release-root");
+      if (!fs2.existsSync(path2.join(release, "current.json"))) return "";
       const id = JSON.parse(fs2.readFileSync(path2.join(release, "current.json"), "utf8")).current.id;
       return path2.join(release, "releases", id, "chat-cli.mjs");
     }
     async function ask(name) {
-      const args = [chatCli(), "owner", name, "--json"];
+      const cli = chatCli();
+      if (!cli) return "[]";
+      const args = [cli, "owner", name, "--json"];
       const opts = { timeout: 3e3, windowsHide: true, encoding: "utf8", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
       return new Promise((resolve) => execFile2(process.execPath, args, opts, (err, stdout) => resolve(err ? "" : stdout)));
     }
     async function holders(name, run) {
       try {
         const rows = JSON.parse(await run(name));
-        return Array.isArray(rows) ? rows.filter(Boolean) : [];
+        return Array.isArray(rows) ? rows.filter(Boolean) : null;
       } catch (_) {
-        return [];
+        return null;
       }
     }
     async function peerGone(name, run = ask) {
-      const rows = await holders(name, run);
+      const rows = await holders(name, run) || [];
       return rows.length > 0 && rows.every((r) => r.status === "closed");
     }
     async function allGone2(names, run = ask) {
@@ -1741,10 +1802,13 @@ var require_peer_status = __commonJS({
         if (quoted || /[A-Z\d-]/.test(word)) names.add(quoted || word);
       }
       const open = [];
+      let answered = true;
       for (const name of [...names].slice(0, MAX_NAMES)) {
-        if ((await holders(name, run)).some((r) => r.status !== "closed")) open.push(name);
+        const rows = await holders(name, run);
+        if (!rows) answered = false;
+        else if (rows.some((r) => r.status !== "closed")) open.push(name);
       }
-      return open;
+      return { open, answered };
     }
     module2.exports = { allGone: allGone2, openPeersIn: openPeersIn2 };
   }
@@ -1757,7 +1821,7 @@ var require_stale_waits = __commonJS({
     var path2 = require("path");
     var { getAttentionDir, readAttentionState: readAttentionState2, writeAttentionState: writeAttentionState2 } = require_attention_state();
     var { logTransition: logTransition2 } = require_attention_log();
-    var { allGone: allGone2 } = require_peer_status();
+    var { openPeersIn: openPeersIn2 } = require_peer_status();
     var STALE_MS = 2 * 60 * 60 * 1e3;
     function staleAt2(now) {
       return new Date(now + STALE_MS).toISOString();
@@ -1770,7 +1834,7 @@ var require_stale_waits = __commonJS({
         return e.code === "EPERM";
       }
     }
-    async function sweepStaleWaits({ now = Date.now(), isAlive = alive, areGone = allGone2 } = {}) {
+    async function sweepStaleWaits({ now = Date.now(), isAlive = alive, openPeers = openPeersIn2 } = {}) {
       const raised = [];
       let names;
       try {
@@ -1783,8 +1847,17 @@ var require_stale_waits = __commonJS({
         const s = readAttentionState2(path2.basename(name, ".json"));
         if (!s || s.state !== "waiting" || !(Date.parse(s.staleAt) <= now) || !isAlive(s.claudePid)) continue;
         const peers = Array.isArray(s.peers) ? s.peers : [];
-        if (peers.length > 0 && !await areGone(peers)) continue;
-        const why = peers.length > 0 ? `${peers.join(" and ")} closed` : "nothing can wake it";
+        const { open, answered } = await openPeers(s.detail);
+        const note = (more) => writeAttentionState2(s.sessionId, { ...s, unansweredSince: void 0, ...more }, { now: Date.parse(s.updatedAt) || now });
+        if (open.length > 0) {
+          if (s.unansweredSince || open.join() !== peers.join()) note({ peers: open });
+          continue;
+        }
+        if (!answered) {
+          if (!s.unansweredSince) note({ unansweredSince: new Date(now).toISOString() });
+          if (!(Date.parse(s.unansweredSince) + STALE_MS <= now)) continue;
+        }
+        const why = !answered ? "and agent-chat didn't answer whether that session is still open" : peers.length > 0 ? `${peers.join(" and ")} closed` : "nothing can wake it";
         const next = { state: "needs-you", reason: "stale", detail: `still waiting on ${s.detail || "something"}`.slice(0, 118 - why.length) + `, ${why}` };
         const res = writeAttentionState2(s.sessionId, next, { now });
         if (!res.written) continue;
@@ -2060,7 +2133,7 @@ var { readTerminalNamesCache, lookupCustomName } = require_terminal_names();
 var { isExecutable, normalizeEditorHost, readEditorHost, safeCliName } = require_mac_code_cli();
 var { foreignHostApp } = require_mac_host_app();
 var { shouldSkipForHost } = require_host_optout();
-var { classifyStop, pendingMail } = require_stop_classifier();
+var { classifyStop, savedAsks, pendingMail } = require_stop_classifier();
 var { staleAt } = require_stale_waits();
 var { leftOpen } = require_close_check();
 var { allGone, openPeersIn } = require_peer_status();
@@ -2265,22 +2338,24 @@ function findClaudePid(chain, configDir) {
       const entries = transcriptPath ? readTurnEntries(transcriptPath) : [];
       const before = readAttentionState(sessionId);
       const mail = pendingMail(entries, before && Array.isArray(before.mail) ? before.mail : []);
-      next = { openAsk: false, mail, ...classifyStop(hookInput, entries, { mail, declares: !!(before && before.declares), openAsk: !!(before && before.openAsk) }) };
+      const handedOff = handedOffAt(sessionId);
+      next = { openAsk: false, ask: "", asks: [], mail, ...classifyStop(hookInput, entries, { mail, declares: !!(before && before.declares), openAsk: !!(before && before.openAsk), asks: savedAsks(before), handedOff }) };
       if (next.reason === "peer" && await allGone(mail.map((m) => m.to))) {
         next = { ...next, state: "needs-you", reason: "peer-gone", detail: `${mail[mail.length - 1].to} closed without answering` };
       }
-      const handedOff = handedOffAt(sessionId);
       const promptAt = entries.length > 0 ? Date.parse(entries[0].timestamp) : 0;
       if (next.reason === "said" && !(handedOff > promptAt)) {
         next.staleAt = staleAt(hookStartedAt);
-        next.peers = await openPeersIn(next.detail);
+        const { open, answered } = await openPeersIn(next.detail);
+        next.peers = open;
+        if (!answered) next.lookup = "failed";
       }
       if (next.state === "done" && transcriptPath) {
         const left = await leftOpen(transcriptPath, { since: handedOff }).catch(() => null);
         if (left) next = { ...next, state: left.on === "him" ? "needs-you" : "waiting", reason: left.on === "him" ? "left-open" : "pr", detail: left.detail.slice(0, 120) };
       }
     } else {
-      next = question || toolName === "AskUserQuestion" ? { state: "needs-you", reason: "question", detail: question, openAsk: false } : { state: "needs-you", reason: "permission", detail: toolName };
+      next = question || toolName === "AskUserQuestion" ? { state: "needs-you", reason: "question", detail: question, openAsk: false, ask: "", asks: [] } : { state: "needs-you", reason: "permission", detail: toolName };
     }
     const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
     const cwd = typeof hookInput.cwd === "string" ? hookInput.cwd : projectDir;

@@ -26,17 +26,27 @@ const chat = async (name) => JSON.stringify(known[name] ? [{ status: known[name]
 
 test('openPeersIn: the open sessions a wait names, here or on the PC', async () => {
   // 2026-12-24 20:44, session 297f65fc: marked after two hours, "nothing can wake it".
-  assert.deepEqual(await openPeersIn("the PC update, which needs your go in harness-pc's tab", chat), ['harness-pc']);
-  assert.deepEqual(await openPeersIn('DriveList and `harness-pc`, then DriveList again', chat), ['DriveList', 'harness-pc']);
+  assert.deepEqual(await openPeersIn("the PC update, which needs your go in harness-pc's tab", chat), { open: ['harness-pc'], answered: true });
+  assert.deepEqual(await openPeersIn('DriveList and `harness-pc`, then DriveList again', chat), { open: ['DriveList', 'harness-pc'], answered: true });
 });
 
 test('openPeersIn: closed sessions, strangers and plain words are none', async () => {
-  assert.deepEqual(await openPeersIn('OldTab', chat), []);
-  assert.deepEqual(await openPeersIn("Lily's review of the last backend commit", chat), []);
-  assert.deepEqual(await openPeersIn("the PC's graphics card, for the smoke timings", chat), []);
-  assert.deepEqual(await openPeersIn('', chat), []);
-  assert.deepEqual(await openPeersIn('harness-pc'), [], 'no agent-chat: the limit stays');
+  const none = { open: [], answered: true };
+  assert.deepEqual(await openPeersIn('OldTab', chat), none);
+  assert.deepEqual(await openPeersIn("Lily's review of the last backend commit", chat), none);
+  assert.deepEqual(await openPeersIn("the PC's graphics card, for the smoke timings", chat), none);
+  assert.deepEqual(await openPeersIn('', chat), none);
+  assert.deepEqual(await openPeersIn('harness-pc'), none, 'no agent-chat on this machine: the limit stays');
   const asked = [];
   await openPeersIn('the deploy to finish', async (n) => { asked.push(n); return '[]'; });
   assert.deepEqual(asked, [], 'plain lowercase words are not looked up');
+});
+
+test('openPeersIn: a lookup that fails is not "nobody is open"', async () => {
+  // 7a87ee6f, 2026-12-26 05:46: DriveList was open, and the wait was recorded without it.
+  for (const fails of [async () => '', async () => { throw new Error('timeout'); }, async () => 'not json']) {
+    assert.deepEqual(await openPeersIn("DriveList's word that the Pixel is ours", fails), { open: [], answered: false });
+  }
+  const half = async (n) => (n === 'TsabukaMenu' ? '' : chat(n));
+  assert.deepEqual(await openPeersIn('the screens (TsabukaMenu) and the Pixel (DriveList)', half), { open: ['DriveList'], answered: false });
 });
