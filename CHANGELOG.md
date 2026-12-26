@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.12.0] - 2026-12-27
+
+Almost all of this is for sessions that end their replies with a `Status:` line. The last fix is for every session.
+
+### Added
+- **A session can say that an earlier question is settled.** `Settled: <question>` or `Can wait: <question>` right above the status line ends the "needs you" mark of a question from an earlier reply. Before, only your next prompt in that tab did, also when you had answered somewhere else. When a background task or another session wakes a tab that is marked for a question, the hook tells the session about these two lines and names every question that is still open, so your `CLAUDE.md` doesn't need them. One line counts for all of them.
+- **The open questions are saved** in `~/.claude-shared/session-attention/<id>.json`: `ask` is the one to show, `asks` lists all of them. Both also hold a question the session goes on without, where the tab has no mark.
+
+### Changed
+- **A question above `Status: waiting on ...` no longer marks the tab.** The session goes on without an answer. A question above `Status: done` or `Status: waiting on your answer` still does.
+- **A new question notifies you once the older ones are settled.** Before, it stayed silent while the tab was already marked.
+- **A confirmed handoff ends the old tab's question.** The new session asks it again.
+
+### Fixed
+- **A wait on an open agent-chat session could turn to "needs you" after two hours.** The name was looked up once, and a lookup that failed counted as "not open". All names are looked up again before the mark changes. If agent-chat gives no answer for two more hours, the mark changes and its text says so.
+- **A question could lose its mark in a very long session.** The hook reads the last 8 MB of the transcript, and a question from before that was forgotten.
+
 ## [3.11.4] - 2026-12-25
 
 ### Fixed
