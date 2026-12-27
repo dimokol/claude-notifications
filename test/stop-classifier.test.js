@@ -16,9 +16,9 @@ const task = { background_tasks: [{ description: 'Watch CI' }] };
 // ---- the line itself ----
 
 test('parseStatus: the three lines, plain or in markdown', () => {
-  assert.deepEqual(parseStatus('Pushed.\n\nStatus: needs you'), { status: 'needs-you', what: '', body: 'Pushed.' });
-  assert.deepEqual(parseStatus('Pushed.\n\nStatus: waiting on CI for #17'), { status: 'waiting', what: 'CI for #17', body: 'Pushed.' });
-  assert.deepEqual(parseStatus('Status: done'), { status: 'done', what: '', body: '' });
+  assert.deepEqual(parseStatus('Pushed.\n\nStatus: needs you'), { status: 'needs-you', what: '', settled: '', canWait: '', body: 'Pushed.' });
+  assert.deepEqual(parseStatus('Pushed.\n\nStatus: waiting on CI for #17'), { status: 'waiting', what: 'CI for #17', settled: '', canWait: '', body: 'Pushed.' });
+  assert.deepEqual(parseStatus('Status: done'), { status: 'done', what: '', settled: '', canWait: '', body: '' });
   for (const l of ['**Status: done**', '`Status: done`', '**Status:** done', 'status: Done.', 'Status: done\n\n']) assert.equal(parseStatus(`x\n${l}`).status, 'done', l);
   assert.equal(parseStatus('x\n**Status: waiting on Lily\u2019s review**').what, 'Lily\u2019s review');
 });
@@ -29,7 +29,7 @@ test('parseStatus: a trailing Tip block does not hide the line', () => {
 
 test('parseStatus: the line still counts below the Tip block', () => {
   // 2 of the first 264 real replies, 8829b979 and ac2c001f.
-  assert.deepEqual(parseStatus('CI runs.\n\n---\n**Tip:** say the goal first?\n\nStatus: waiting on CI'), { status: 'waiting', what: 'CI', body: 'CI runs.' });
+  assert.deepEqual(parseStatus('CI runs.\n\n---\n**Tip:** say the goal first?\n\nStatus: waiting on CI'), { status: 'waiting', what: 'CI', settled: '', canWait: '', body: 'CI runs.' });
 });
 
 test('parseStatus: anything else is no status', () => {
@@ -42,7 +42,7 @@ test('parseStatus: anything else is no status', () => {
 
 test('needs you: marked, sticky, and its question is the detail', () => {
   assert.deepEqual(classifyStop(stop('Built.\n\nShould I push?\n\nStatus: needs you'), []),
-    { state: 'needs-you', reason: 'stop', detail: 'Should I push?', declares: true, openAsk: true });
+    { state: 'needs-you', reason: 'stop', detail: 'Should I push?', declares: true, openAsk: true, ask: 'Should I push?', asks: [{ text: 'Should I push?', holds: true }] });
   assert.equal(classifyStop(stop('Here is the page.\nMore.\n\nStatus: needs you'), []).detail, 'Here is the page.');
   assert.equal(mark('Your call.\n\nStatus: needs you', [], task), 'needs-you/stop', 'beats a running task');
 });
@@ -83,10 +83,29 @@ test('a session that never wrote a line keeps the waits that need no wording', (
   assert.equal(mark('Should I push?', [], task), 'needs-you/undeclared');
 });
 
-test('a quiet status under a question is raised', () => {
+test('"done" under a question is raised', () => {
   for (const m of ['Built.\n\nShould I push?', '\u2753 **Q1** - Which one?\n\u27a1\ufe0f A\n\nThe build runs.', 'Ship it? I recommend yes.\n\nThe build runs.']) {
-    assert.equal(mark(`${m}\n\nStatus: waiting on the build`, [], task), 'needs-you/raised', m);
     assert.equal(mark(`${m}\n\nStatus: done`), 'needs-you/raised', m);
+  }
+});
+
+test('"waiting on" under a question keeps the mark quiet and the question open', () => {
+  // 2026-12-25 and 26: 25 replies marked this way, and all 25 sessions went on without an answer.
+  const real = [
+    "Your call, no rush: is this the right amount of bend, or do you want more or less? I'd keep it as it is.", // 5b48941d 09:45
+    '**For you, no rush.** Neither of these stops the work:\n1. Should the admin pages be built like these drawings?', // e65b4039 09:05
+    'Does the soft version stay? I recommend yes. I\'m carrying on with it meanwhile, and it can be undone.', // f994de9c 02:41
+  ];
+  for (const m of real) {
+    const asked = `${m}\n\nStatus: waiting on the Mac's queue`;
+    const r = classifyStop(stop(asked, task), [human()]);
+    assert.deepEqual([r.state, r.openAsk, m.includes(r.ask)], ['waiting', undefined, true], m);
+    // The next wake-ups don't mark it either, and don't lose it.
+    const later = classifyStop(stop("The tests pass.\n\nStatus: waiting on the review", task), [human(), said(asked), stopped(), taskWake()]);
+    assert.deepEqual([later.state, later.ask], ['waiting', r.ask], m);
+    // Closing the tab would lose it.
+    const end = classifyStop(stop('All merged.\n\nStatus: done'), [human(), said(asked), stopped(), taskWake()]);
+    assert.deepEqual([end.state, end.reason, end.detail], ['needs-you', 'raised', r.ask], m);
   }
 });
 
@@ -126,9 +145,9 @@ test('the detail shows the question, also when it stands far into its line', () 
   // 677344bf, 2026-12-24 02:07. The mod open-question finds the reply by this text, so it stays a piece of it.
   const line = "One thing to know: I raised the script time limit to 15 seconds on the first account and the second only. I haven't checked the third one's settings, so the warning may come back. **Do you want me to make the same change there?** I recommend yes.";
   for (const status of ['needs you', 'waiting on the build']) {
-    const { detail } = classifyStop(stop(`${line}\n\nThe build runs.\n\nStatus: ${status}`, task), []);
-    assert.equal(detail, '**Do you want me to make the same change there?** I recommend yes.');
-    assert.ok(line.includes(detail));
+    const { ask } = classifyStop(stop(`${line}\n\nThe build runs.\n\nStatus: ${status}`, task), []);
+    assert.equal(ask, '**Do you want me to make the same change there?** I recommend yes.');
+    assert.ok(line.includes(ask));
   }
   // A question he can already see keeps its line whole, also with a second one further in.
   const two = '1. **How do the hits feel?** A cone you hit head on often falls within a metre or so, and then the car drives over it without slowing. Is that right, or should it fly further?';
@@ -172,6 +191,173 @@ test('an unanswered "needs you" outlasts wake-ups that end quietly', () => {
   const r = classifyStop(stop('CI is green.\n\nStatus: waiting on Lily', task), turn);
   assert.deepEqual([r.state, r.reason, r.detail, r.openAsk], ['needs-you', 'stop', 'Should I rename it?', true]);
   assert.equal(mark('Peer agreed.\n\nStatus: done', [human(), said('Pick one.\n\nStatus: needs you'), stopped(), peerWake(), said('Peer agreed.\n\nStatus: done'), stopped()]), 'needs-you/stop');
+});
+
+// ---- taking a question back ----
+
+const PIXEL = '**Question for you: are you using the Pixel at the moment?**\n- **If yes:** tell me, and I\u2019ll pause the line.\n- **If no:** the checks go on by themselves.\n\nStatus: needs you';
+const asked = (text = PIXEL) => [human(), said(text), stopped(), peerWake()];
+const LANES = 'TestsLane is trying once more now.';
+
+test('parseStatus: "Settled" and "Can wait" count right above the status line only', () => {
+  const p = parseStatus('It passed.\n\nSettled: are you using the Pixel?\n\nStatus: waiting on CI');
+  assert.deepEqual([p.settled, p.canWait, p.body], ['are you using the Pixel?', '', 'It passed.']);
+  const both = parseStatus('It passed.\n**Settled:** the Pixel\n`Can wait: your lap`\n**Status: done**');
+  assert.deepEqual([both.settled, both.canWait, both.body], ['the Pixel', 'your lap', 'It passed.']);
+  for (const m of [
+    'Settled: the Pixel.\nIt passed.\n\nStatus: done', // not right above the line
+    '```\nSettled: the Pixel\n```\n\nStatus: done', // in a code block
+    'All three are settled:\n1. The list stays.\n\nStatus: done',
+    'Settled:\n\nStatus: done', // says nothing
+    'Settled: the Pixel', // no status line under it
+  ]) assert.deepEqual([parseStatus(m).settled, parseStatus(m).canWait], ['', ''], m);
+});
+
+test('a settled question clears the mark, then and at every later stop', () => {
+  // 6ca5d2a0, 2026-12-26 17:48 to 18:48: 16 replies in a row kept the Pixel question.
+  const back = `${LANES}\n\nSettled: whether you used the Pixel. It was our own script.\nStatus: waiting on TestsLane's phone check`;
+  const r = classifyStop(stop(back), asked());
+  assert.deepEqual([r.state, r.openAsk, r.ask], ['waiting', undefined, undefined]);
+  assert.equal(mark(back.replace(/waiting on .*$/, 'done'), asked()), 'done/declared');
+  const turn = [...asked(), said(back), stopped(), taskWake()];
+  for (const m of ['CarParts has the phone now.\n\nStatus: waiting on CarParts', 'All nine are done with it.\n\nStatus: done']) {
+    assert.notEqual(classifyStop(stop(m), turn).state, 'needs-you', m);
+  }
+});
+
+test('a question that can wait takes the mark off and stays open', () => {
+  // d218dbfd: "Drive a lap beside the ghost when you can", then 26 marked replies.
+  const lap = '1. **Drive a lap beside the ghost.** How does it feel, and does anything about it bother you?\n\nStatus: needs you';
+  const waits = 'The tests run.\n\nCan wait: your lap beside the ghost\nStatus: waiting on my tests';
+  const r = classifyStop(stop(waits), asked(lap));
+  assert.deepEqual([r.state, r.openAsk], ['waiting', undefined]);
+  assert.match(r.ask, /How does it feel/, 'the question itself, so the button leads to it');
+  const turn = [...asked(lap), said(waits), stopped(), taskWake()];
+  assert.match(classifyStop(stop('They pass.\n\nStatus: waiting on the review'), turn).ask, /How does it feel/);
+  assert.equal(mark('They pass.\n\nStatus: done', turn), 'needs-you/raised', 'closing the tab would lose it');
+});
+
+test('without the line, or with it in the wrong place, the question stays', () => {
+  for (const m of [
+    `${LANES}\n\nStatus: waiting on TestsLane`,
+    `You can ignore my question about the phone.\n\nStatus: waiting on TestsLane`, // 887bafdc 17:54
+    `Settled: the Pixel.\n\n${LANES}\n\nStatus: waiting on TestsLane`,
+    `${LANES}\n\n\`\`\`\nSettled: the Pixel\n\`\`\`\n\nStatus: waiting on TestsLane`,
+  ]) {
+    const r = classifyStop(stop(m), asked());
+    assert.deepEqual([r.state, r.reason, r.openAsk], ['needs-you', 'stop', true], m);
+    assert.match(r.detail, /are you using the Pixel/);
+  }
+});
+
+test('a reply that settles one question and asks a new one needs him', () => {
+  const r = classifyStop(stop('Shall I open a session for the fix?\n\nSettled: the Pixel\nStatus: needs you'), asked());
+  assert.deepEqual([r.state, r.detail], ['needs-you', 'Shall I open a session for the fix?']);
+  // "done" over a new question is still raised.
+  assert.equal(mark('Shall I open a session for the fix?\n\nSettled: the Pixel\nStatus: done', asked()), 'needs-you/raised');
+});
+
+test('a question asked after the settled one counts again', () => {
+  const turn = [...asked(), said(`${LANES}\n\nSettled: the Pixel\nStatus: waiting on TestsLane`), stopped(), taskWake(),
+    said('May I delete the 24 folders?\n\nStatus: needs you'), stopped(), taskWake()];
+  const r = classifyStop(stop('CI is green.\n\nStatus: waiting on Lily'), turn);
+  assert.deepEqual([r.state, r.detail], ['needs-you', 'May I delete the 24 folders?']);
+});
+
+test('the newest open question is the one shown', () => {
+  // 1b93a757, 2026-12-26 15:33: showed the skirts question he had answered in another tab, not the one from 15:29.
+  const turn = [human(), said('Should CarParts make the skirts again? I recommend yes.\n\nStatus: needs you'), stopped(), peerWake(),
+    said('May I close the FCTuning tab?\n\nStatus: needs you'), stopped(), peerWake()];
+  assert.equal(classifyStop(stop('The rims are under way.\n\nStatus: waiting on the lanes'), turn).detail, 'May I close the FCTuning tab?');
+});
+
+test('a question older than what the hook reads of the transcript stays open', () => {
+  // 677344bf and 6 more tabs, 2026-12-26: past 8 MB of work the asking reply was out of reach, and 49 replies went quiet.
+  const cut = [{ ...said('The laps run.\n\nStatus: waiting on the laps'), timestamp: '2026-12-26T15:00:00Z' }, stopped(), taskWake()];
+  const now = 'The laps are in.\n\nStatus: waiting on the review';
+  const open = { declares: true, openAsk: true, ask: 'Is that fine?' };
+  const r = classifyStop(stop(now), cut, open);
+  assert.deepEqual([r.state, r.detail, r.openAsk], ['needs-you', 'Is that fine?', true]);
+  // One that held nothing up stays open without a mark.
+  const w = classifyStop(stop(now), cut, { declares: true, ask: 'Is that fine?' });
+  assert.deepEqual([w.state, w.ask, w.openAsk], ['waiting', 'Is that fine?', undefined]);
+  assert.equal(mark('All in.\n\nStatus: done', cut, {}, { declares: true, ask: 'Is that fine?' }), 'needs-you/raised');
+  // Settled now or in a reply it can still read, handed off, or answered by him: gone.
+  assert.equal(classifyStop(stop(now.replace('Status', 'Settled: that\nStatus')), cut, open).ask, undefined);
+  const settled = [said('Fine.\n\nSettled: that\nStatus: waiting on the laps'), stopped(), taskWake()];
+  assert.equal(mark(now, settled, {}, open), 'waiting/said');
+  assert.equal(mark(now, cut, {}, { ...open, handedOff: Date.parse('2026-12-26T15:10:00Z') }), 'waiting/said');
+  assert.equal(mark(now, cut, {}, { ...open, handedOff: Date.parse('2026-12-26T09:00:00Z') }), 'needs-you/stop', 'maybe asked since');
+  assert.equal(mark(now, [human('yes'), ...cut], {}, open), 'waiting/said');
+  const waits = classifyStop(stop(now.replace('Status', 'Can wait: that\nStatus')), cut, open);
+  assert.deepEqual([waits.state, waits.ask], ['waiting', 'Is that fine?']);
+});
+
+// ---- more than one open question (review, 2026-12-27) ----
+
+const FOLDERS = 'May I delete the 24 folders?\n\nStatus: needs you';
+const two = () => [...asked(), said(FOLDERS), stopped(), taskWake()];
+const texts = (r) => (r.asks || []).map(q => [q.text.replace(/\*/g, ''), q.holds]);
+
+test('every open question is kept, so the reminder can name them all', () => {
+  const r = classifyStop(stop('CI is green.\n\nStatus: waiting on Lily'), two());
+  assert.deepEqual(texts(r), [['Question for you: are you using the Pixel at the moment?', true], ['May I delete the 24 folders?', true]]);
+  // Asked again in the same words it is one question.
+  assert.equal(classifyStop(stop(FOLDERS), two()).asks.length, 2);
+  // Either line speaks for all of them.
+  assert.equal(classifyStop(stop('Gone.\n\nSettled: both\nStatus: waiting on Lily'), two()).asks, undefined);
+});
+
+test('one settled and one that can wait: the second stays open', () => {
+  for (const lines of ['Settled: the Pixel\nCan wait: may I delete the 24 folders?', 'Can wait: may I delete the 24 folders?\nSettled: the Pixel']) {
+    const m = `It was our script.\n\n${lines}\nStatus: waiting on CI`;
+    const r = classifyStop(stop(m), two());
+    assert.deepEqual([r.state, r.ask], ['waiting', 'may I delete the 24 folders?'], lines);
+    const later = classifyStop(stop('CI is green.\n\nStatus: done'), [...two(), said(m), stopped(), taskWake()]);
+    assert.deepEqual([later.state, later.reason, later.detail], ['needs-you', 'raised', 'may I delete the 24 folders?'], lines);
+  }
+});
+
+test('"Settled: nothing" and "Can wait: none" say nothing', () => {
+  assert.equal(mark('CI runs.\n\nSettled: nothing yet\nStatus: waiting on CI', asked()), 'needs-you/stop');
+  assert.equal(mark('All merged.\n\nCan wait: none\nStatus: done', [human()]), 'done/declared');
+});
+
+test('a question above "waiting on your answer" holds the session up', () => {
+  for (const on of ['your answer', 'you', 'your go, then I merge', 'your answer to the request on your phone']) {
+    const m = `Should I push to main?\n\nStatus: waiting on ${on}`;
+    const r = classifyStop(stop(m, task), [human()]);
+    assert.deepEqual([r.state, r.reason, r.detail], ['needs-you', 'raised', 'Should I push to main?'], on);
+    assert.equal(mark('CI is green.\n\nStatus: waiting on Lily', [human(), said(m), stopped(), taskWake()], task), 'needs-you/stop', on);
+  }
+  // Said in another tab (f0edbf17, 22b039c2, 2026-12-26), or no question at all: a wait like any other.
+  for (const m of ["Is the blue fine?\n\nStatus: waiting on your answer about the livery design, in LookMac's tab", 'Is it faster?\n\nStatus: waiting on your suspension drive, in the other tab',
+    'The request is out.\n\nStatus: waiting on your answer']) assert.equal(mark(m, [human()], task), 'waiting/background', m);
+});
+
+test('past what the hook reads, a newer question that holds nothing up does not replace the one that does', () => {
+  const held = { text: 'May I delete the 24 folders?', holds: true };
+  const opts = { declares: true, openAsk: true, ask: held.text, asks: [held] };
+  const turn = [said('Keep the soft version? I recommend yes.\n\nStatus: waiting on the tests'), stopped(), taskWake()];
+  const r = classifyStop(stop('Tests pass.\n\nStatus: waiting on CI'), turn, opts);
+  assert.deepEqual([r.state, r.detail], ['needs-you', held.text]);
+  assert.deepEqual(texts(r), [[held.text, true], ['Keep the soft version? I recommend yes.', false]]);
+});
+
+test('an unreadable transcript does not close a question', () => {
+  const r = classifyStop(stop('All merged.\n\nStatus: done'), [], { declares: true, openAsk: true, ask: 'Is that fine?', asks: [{ text: 'Is that fine?', holds: true }] });
+  assert.deepEqual([r.state, r.detail], ['needs-you', 'Is that fine?']);
+});
+
+test('a fresh session that took the work over asks the question again', () => {
+  // All 12 "done" replies marked by an older question on 2026-12-26 were handoffs, confirmed 8 to 22 s before.
+  const at = (iso, e) => ({ ...e, timestamp: iso });
+  const turn = [human(), said('May I commit the list?\n\nStatus: needs you'), at('2026-12-26T11:41:00Z', stopped()), taskWake()];
+  const bye = 'Handed off to a fresh tab. It will ask you again.\n\nStatus: done';
+  const ms = (iso) => Date.parse(iso);
+  assert.equal(mark(bye, turn, {}, { handedOff: ms('2026-12-26T12:09:06Z') }), 'done/declared');
+  assert.equal(mark(bye, turn, {}, { handedOff: ms('2026-12-26T09:00:00Z') }), 'needs-you/stop', 'asked after the handoff');
+  assert.equal(mark(bye, turn), 'needs-you/stop', 'no handoff');
 });
 
 test('an earlier stop without a line stays open if it was marked open then', () => {

@@ -276,7 +276,7 @@ var require_attention_state = __commonJS({
     var path2 = require("path");
     var SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
     var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
-    var STICKY = ["openAsk", "mail", "declares"];
+    var STICKY = ["openAsk", "ask", "asks", "mail", "declares"];
     var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
     var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "raised", "undeclared", "declared", "left-open", "peer-gone", "stale"]);
     function getAttentionDir() {
@@ -286,7 +286,7 @@ var require_attention_state = __commonJS({
       if (typeof sessionId !== "string" || !SAFE_ID.test(sessionId)) return null;
       return path2.join(getAttentionDir(), `${sessionId}.json`);
     }
-    function readAttentionState(sessionId) {
+    function readAttentionState2(sessionId) {
       const p = getAttentionPath(sessionId);
       if (!p) return null;
       try {
@@ -298,7 +298,7 @@ var require_attention_state = __commonJS({
     function writeAttentionState2(sessionId, fields, { now = Date.now() } = {}) {
       const p = getAttentionPath(sessionId);
       if (!p) return { written: false, previous: null };
-      const previous = readAttentionState(sessionId);
+      const previous = readAttentionState2(sessionId);
       if (previous && Date.parse(previous.updatedAt) > now) return { written: false, previous };
       const f = fields || {};
       const state = {
@@ -319,6 +319,7 @@ var require_attention_state = __commonJS({
       }
       if (f.staleAt) state.staleAt = f.staleAt;
       if (Array.isArray(f.peers) && f.peers.length > 0) state.peers = f.peers;
+      if (f.unansweredSince) state.unansweredSince = f.unansweredSince;
       state.updatedAt = new Date(now).toISOString();
       try {
         fs2.mkdirSync(path2.dirname(p), { recursive: true });
@@ -332,13 +333,16 @@ var require_attention_state = __commonJS({
     }
     function shouldNotifyTransition(previous, next) {
       if (!next || !NOTIFY_STATES.has(next.state)) return false;
-      if (previous && previous.openAsk && next.openAsk && STOP_REASONS.has(next.reason)) return false;
+      if (previous && previous.openAsk && next.openAsk && STOP_REASONS.has(next.reason)) {
+        if (!previous.asks || !next.asks) return false;
+        return !previous.asks.some((q) => next.asks.some((n) => n.text === q.text));
+      }
       if (previous && previous.state === next.state && previous.reason === next.reason && STOP_REASONS.has(next.reason)) {
         return false;
       }
       return true;
     }
-    module2.exports = { getAttentionDir, getAttentionPath, readAttentionState, writeAttentionState: writeAttentionState2, shouldNotifyTransition };
+    module2.exports = { getAttentionDir, getAttentionPath, readAttentionState: readAttentionState2, writeAttentionState: writeAttentionState2, shouldNotifyTransition };
   }
 });
 
@@ -434,7 +438,9 @@ var require_attention_log = __commonJS({
           state: next.state,
           reason: next.reason || "",
           detail: next.detail || "",
-          tail: tailOf(lastMessage)
+          tail: tailOf(lastMessage),
+          ...next.lookup && { lookup: next.lookup }
+          // agent-chat didn't answer who is open
         };
         const file = getLogPath();
         fs2.mkdirSync(path2.dirname(file), { recursive: true });
@@ -470,14 +476,334 @@ var require_host_optout = __commonJS({
   }
 });
 
+// lib/declared-status.js
+var require_declared_status = __commonJS({
+  "lib/declared-status.js"(exports2, module2) {
+    var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
+    var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))[\s*_`.]*$/i;
+    var EARLIER_QUESTION = /^[\s*_`]*(settled|can wait)[*_]*:[\s*_`]*(\S.*?)[\s*_`]*$/i;
+    var NO_QUESTION = /^(none|nothing|n\/a)\b/i;
+    var ON_HIM = /^(you|your (answer|go|ok|okay|reply|decision|choice|pick|call|word))\b(?!.*\b(tab|session)\b)/i;
+    var ASKS = /\?(?![\w=&./?])/;
+    var ENDS_WITH_QUESTION = /\?[\s*_)"'`\u201d]*$/;
+    var QUESTION_MARKER = /^[\s*_#>-]*\u2753|\?[\s*_)"'`\u201d(]*(i['\u2019]?d? recommend|i['\u2019]d (say|let|go|do|pick|keep|leave|wait)\b|recommended\b|my pick\b|\u27a1)/i;
+    var ERRAND = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\bopen on your side\b|\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b/i;
+    function parseStatus(msg) {
+      const all = typeof msg === "string" ? msg.trimEnd() : "";
+      const withoutTip = (t) => t.replace(TIP_BLOCK, "").trimEnd();
+      for (const text of [all, withoutTip(all)]) {
+        const at = text.lastIndexOf("\n") + 1;
+        const m = STATUS_LINE.exec(text.slice(at));
+        if (m) return { status: m[1] ? "needs-you" : m[3] ? "done" : "waiting", what: m[2] || "", ...earlierQuestions(withoutTip(text.slice(0, at).trimEnd())) };
+      }
+      return { status: "", what: "", settled: "", canWait: "", body: withoutTip(all) };
+    }
+    function earlierQuestions(body) {
+      const said = { settled: "", canWait: "" };
+      for (; ; ) {
+        const at = body.lastIndexOf("\n") + 1;
+        const m = EARLIER_QUESTION.exec(body.slice(at));
+        if (!m) return { ...said, body };
+        if (!NO_QUESTION.test(m[2])) said[/^s/i.test(m[1]) ? "settled" : "canWait"] = m[2];
+        body = body.slice(0, at).trimEnd();
+      }
+    }
+    function leftForHim(body, declared = false) {
+      const text = body.replace(/```[\s\S]*?```/g, "").trimEnd();
+      const lines = (t) => t.split("\n").map((l) => l.trim()).filter(Boolean);
+      const lastParagraph = text.split(/\n\s*\n/).pop();
+      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(l)) || lines(text).find((l) => QUESTION_MARKER.test(l)) || !declared && lines(text).find((l) => ERRAND.test(l)) || "";
+    }
+    function questionPart(line, max) {
+      const at = line.search(ASKS);
+      if (at < max) return line;
+      const before = [...line.slice(0, at).matchAll(/[.!][*_)"'`\u201d]*\s+/g)].pop();
+      return before ? line.slice(before.index + before[0].length) : line;
+    }
+    function holdsUp({ status, what }) {
+      return status !== "waiting" || ON_HIM.test(what);
+    }
+    module2.exports = { parseStatus, leftForHim, holdsUp, questionPart, ASKS };
+  }
+});
+
+// lib/stop-classifier.js
+var require_stop_classifier = __commonJS({
+  "lib/stop-classifier.js"(exports2, module2) {
+    var { parseStatus, leftForHim, holdsUp, questionPart, ASKS } = require_declared_status();
+    var MAX_DETAIL = 120;
+    var MAX_ASKS = 20;
+    var AGENT_CHAT_POST = "mcp__agent-chat__post";
+    var AGENT_CHAT_INBOX = "mcp__agent-chat__inbox";
+    function cap(s) {
+      const t = String(s || "").trim().replace(/\s+/g, " ");
+      return t.length > MAX_DETAIL ? t.slice(0, MAX_DETAIL - 1) + "\u2026" : t;
+    }
+    function firstLine(s) {
+      if (typeof s !== "string") return "";
+      const line = s.split("\n").find((l) => l.trim() !== "");
+      return cap(line || "");
+    }
+    function textOf(content) {
+      if (typeof content === "string") return content;
+      if (!Array.isArray(content)) return "";
+      return content.map((b) => b && typeof b.text === "string" ? b.text : "").join(" ");
+    }
+    function isStop(e) {
+      return !!e && e.type === "system" && e.subtype === "stop_hook_summary";
+    }
+    function lastReply(entries) {
+      const asked = /* @__PURE__ */ new Set();
+      let at = -1;
+      entries.forEach((e, i) => {
+        if (entryOrigin(e) === "human") {
+          at = i;
+          return;
+        }
+        if (!e || e.isSidechain) return;
+        const content = e.message && e.message.content;
+        if (!Array.isArray(content)) return;
+        for (const b of content) {
+          if (!b) continue;
+          if (e.type === "assistant" && b.type === "tool_use" && b.name === "AskUserQuestion") asked.add(b.id);
+          if (e.type === "user" && b.type === "tool_result" && asked.has(b.tool_use_id) && !b.is_error) at = i;
+        }
+      });
+      return at;
+    }
+    function earlierStops(entries) {
+      const start = Math.max(0, lastReply(entries));
+      const marked = entries.some(isStop);
+      const out = [];
+      let last = "";
+      for (let i = start; i < entries.length; i++) {
+        const e = entries[i];
+        const origin = entryOrigin(e);
+        if (marked ? isStop(e) : origin && origin !== "human") {
+          if (last) out.push({ text: last, at: Date.parse(e.timestamp) });
+          last = "";
+        } else if (e.type === "assistant" && !e.isSidechain && e.message) {
+          const content = e.message.content;
+          const blocks = Array.isArray(content) ? content.filter((b) => b && b.type === "text") : [];
+          const t = typeof content === "string" ? content : textOf(blocks);
+          if (t.trim()) last = t;
+        }
+      }
+      return out;
+    }
+    function entryOrigin(entry) {
+      if (!entry || typeof entry !== "object") return null;
+      if (entry.type === "attachment") {
+        const a = entry.attachment;
+        if (!a || a.type !== "queued_command") return null;
+        return a.origin && typeof a.origin.kind === "string" ? a.origin.kind : null;
+      }
+      if (entry.type !== "user" || entry.isSidechain) return null;
+      const content = entry.message && entry.message.content;
+      if (Array.isArray(content) && content.some((b) => b && b.type === "tool_result")) return null;
+      if (entry.origin && typeof entry.origin.kind === "string") return entry.origin.kind;
+      if (entry.isMeta || entry.isCompactSummary) return null;
+      const text = textOf(content).trim();
+      if (!text || text.startsWith("<")) return null;
+      return "human";
+    }
+    function resultText(b) {
+      return typeof b.content === "string" ? b.content : textOf(b.content);
+    }
+    function pendingMail(entries, carried = []) {
+      let open = carried.filter((m) => m && typeof m.to === "string" && m.to);
+      const inboxCalls = /* @__PURE__ */ new Set();
+      let unread = false;
+      for (const e of entries) {
+        if (!e || e.isSidechain) continue;
+        if (entryOrigin(e) === "peer") {
+          const name = e.origin && e.origin.name;
+          if (name) open = open.filter((m) => !sameName(m.to, name));
+          else unread = true;
+        }
+        const content = e.message && e.message.content;
+        if (!Array.isArray(content)) continue;
+        for (const b of content) {
+          if (!b) continue;
+          if (e.type === "assistant" && b.type === "tool_use") {
+            const input = b.input || {};
+            if (b.name === AGENT_CHAT_INBOX) inboxCalls.add(b.id);
+            if (b.name === AGENT_CHAT_POST && typeof input.to === "string" && input.to && input.fyi !== true) {
+              if (unread) {
+                open = [];
+                unread = false;
+              }
+              open = [...open.filter((m) => m.id !== b.id), { id: b.id, to: input.to }];
+            }
+          } else if (e.type === "user" && b.type === "tool_result") {
+            if (b.is_error) {
+              open = open.filter((m) => m.id !== b.tool_use_id);
+              continue;
+            }
+            const text = resultText(b);
+            const sent = open.find((m) => m.id === b.tool_use_id);
+            if (sent) {
+              const id = /"message_id"\s*:\s*"([^"]+)"/.exec(text);
+              if (id) sent.message = id[1];
+            } else if (inboxCalls.has(b.tool_use_id)) {
+              let mail;
+              try {
+                mail = JSON.parse(text);
+              } catch (_) {
+                mail = null;
+              }
+              if (!Array.isArray(mail)) continue;
+              unread = false;
+              for (const got of mail) {
+                if (!got) continue;
+                open = open.filter((m) => !sameName(m.to, got.from) && !(m.message && m.message === got.reply_to));
+              }
+            }
+          }
+        }
+      }
+      return unread ? [] : open;
+    }
+    function sameName(a, b) {
+      return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
+    }
+    function shown(line) {
+      return cap(questionPart(line, MAX_DETAIL));
+    }
+    function savedAsks(s) {
+      if (!s) return [];
+      if (Array.isArray(s.asks)) return s.asks.filter((q) => q && typeof q.text === "string");
+      if (!s.openAsk && !s.ask) return [];
+      return [{ text: s.ask || s.detail || "", holds: !!s.openAsk }];
+    }
+    function afterReply(asks, reply, left) {
+      let open = asks;
+      if (reply.settled) open = [];
+      if (reply.canWait) open = open.length > 0 ? open.map((q) => ({ ...q, holds: false })) : [{ text: shown(reply.canWait), holds: false }];
+      if (!left) return open;
+      const text = shown(left);
+      const same = open.find((q) => q.text === text);
+      return [...open.filter((q) => q !== same), { text, holds: holdsUp(reply) || !!(same && same.holds) }];
+    }
+    function carriedAsks(msg, entries, { openAsk, handedOff = 0, ...saved }) {
+      const outOfReach = lastReply(entries) < 0 && !(entries.length > 0 && handedOff > Date.parse(entries[0].timestamp));
+      let asks = outOfReach ? savedAsks({ openAsk, ...saved }) : [];
+      for (const { text, at } of earlierStops(entries)) {
+        if (text === msg) continue;
+        if (handedOff > at) continue;
+        const reply = parseStatus(text);
+        const needsHim = reply.status === "needs-you" || !reply.status && openAsk;
+        asks = afterReply(asks, reply, needsHim ? askOf(reply.body) : leftForHim(reply.body, !!reply.status));
+      }
+      return asks;
+    }
+    function asksNow2(state, entries) {
+      const asks = savedAsks(state);
+      const last = entries.filter((e) => e && e.type === "assistant" && !e.isSidechain && e.message && Array.isArray(e.message.content)).map((e) => textOf(e.message.content.filter((b) => b && b.type === "text"))).filter((t) => t.trim()).pop();
+      const reply = parseStatus(last || "");
+      return reply.settled || reply.canWait ? afterReply(asks, reply, reply.status === "needs-you" ? askOf(reply.body) : leftForHim(reply.body, true)) : asks;
+    }
+    function askOf(body) {
+      return leftForHim(body, true) || body.split("\n").reverse().find((l) => ASKS.test(l)) || leftForHim(body) || firstLine(body) || "needs you";
+    }
+    function classifyStop(payload, entries, opts = {}) {
+      const p = payload && typeof payload === "object" ? payload : {};
+      const msg = typeof p.last_assistant_message === "string" ? p.last_assistant_message : "";
+      const turn = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
+      const reply = parseStatus(msg);
+      const { status, what, body } = reply;
+      const declares = !!(opts.declares || status);
+      const result = (state, reason, detail, more) => ({ state, reason, detail: cap(detail), ...declares && { declares }, ...more });
+      const before = carriedAsks(msg, turn, opts);
+      const needsHim = (reason, line) => {
+        const text = shown(line);
+        const asks2 = [...afterReply(before, reply, "").filter((q) => q.text !== text), { text, holds: true }];
+        return result("needs-you", reason, text, { openAsk: true, ask: text, asks: asks2.slice(-MAX_ASKS) });
+      };
+      if (status === "needs-you") return needsHim("stop", askOf(body));
+      const own = leftForHim(body, !!status);
+      const asks = afterReply(before, reply, own).slice(-MAX_ASKS);
+      const newest = asks.length > 0 ? asks[asks.length - 1].text : "";
+      const held = asks.filter((q) => q.holds && q.text !== shown(own)).pop();
+      if (held) return { ...needsHim("stop", held.text), asks };
+      if (newest && (status !== "waiting" || asks.some((q) => q.holds))) return needsHim(status ? "raised" : "undeclared", newest);
+      if (!status && declares) return needsHim("undeclared", firstLine(body));
+      const waiting = (reason, detail) => result("waiting", reason, detail, newest ? { ask: newest, asks } : void 0);
+      const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
+      const crons = Array.isArray(p.session_crons) ? p.session_crons : [];
+      if (tasks.length > 0 || crons.length > 0) {
+        const first = tasks.find((t) => t && t.description) || crons.find((c) => c && (c.prompt || c.description));
+        return waiting("background", what || (first ? first.description || first.prompt : ""));
+      }
+      if (status === "done") return result("done", "declared", firstLine(body));
+      const mail = opts.mail || pendingMail(turn);
+      if (mail.length > 0) return waiting("peer", what || `reply from ${mail[mail.length - 1].to}`);
+      if (status === "waiting") return waiting("said", what);
+      return result("needs-you", "undeclared", firstLine(body));
+    }
+    module2.exports = { classifyStop, savedAsks, asksNow: asksNow2, pendingMail, entryOrigin, MAX_DETAIL };
+  }
+});
+
+// lib/transcript-turn.js
+var require_transcript_turn = __commonJS({
+  "lib/transcript-turn.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var { entryOrigin } = require_stop_classifier();
+    var DEFAULT_CHUNK = 256 * 1024;
+    var DEFAULT_MAX = 8 * 1024 * 1024;
+    function parseLines(text, dropFirst) {
+      const lines = text.split("\n");
+      if (dropFirst) lines.shift();
+      const out = [];
+      for (const l of lines) {
+        if (!l.trim()) continue;
+        try {
+          out.push(JSON.parse(l));
+        } catch (_) {
+        }
+      }
+      return out;
+    }
+    function readTurnEntries2(transcriptPath, { chunkBytes = DEFAULT_CHUNK, maxBytes = DEFAULT_MAX } = {}) {
+      let fd;
+      try {
+        fd = fs2.openSync(transcriptPath, "r");
+        const size = fs2.fstatSync(fd).size;
+        let window = Math.min(chunkBytes, size);
+        for (; ; ) {
+          const buf = Buffer.alloc(window);
+          fs2.readSync(fd, buf, 0, window, size - window);
+          const entries = parseLines(buf.toString("utf8"), window < size);
+          for (let i = entries.length - 1; i >= 0; i--) {
+            if (entryOrigin(entries[i]) === "human") return entries.slice(i);
+          }
+          if (window >= size || window >= maxBytes) return entries;
+          window = Math.min(window * 2, size, maxBytes);
+        }
+      } catch (_) {
+        return [];
+      } finally {
+        if (fd !== void 0) try {
+          fs2.closeSync(fd);
+        } catch (_) {
+        }
+      }
+    }
+    module2.exports = { readTurnEntries: readTurnEntries2 };
+  }
+});
+
 // hook-user-prompt.js
 var fs = require("fs");
 var path = require("path");
 var { getStateDir } = require_state_paths();
 var { advanceOnPrompt } = require_stage_dedup();
-var { writeAttentionState } = require_attention_state();
+var { readAttentionState, writeAttentionState } = require_attention_state();
 var { logTransition } = require_attention_log();
 var { shouldSkipForHost } = require_host_optout();
+var { asksNow } = require_stop_classifier();
+var { readTurnEntries } = require_transcript_turn();
 (() => {
   if (shouldSkipForHost(process.env)) process.exit(0);
   const startedAt = Date.now();
@@ -507,14 +833,25 @@ var { shouldSkipForHost } = require_host_optout();
   const cwd = typeof input.cwd === "string" ? input.cwd : projectDir;
   const transcriptPath = typeof input.transcript_path === "string" ? input.transcript_path : void 0;
   const next = { state: "working", reason: "prompt" };
+  const was = fromHim ? null : readAttentionState(sessionId);
+  const asks = was && was.openAsk && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { maxBytes: 256 * 1024 }) : []) : null;
+  const held = asks ? asks.filter((q) => q.holds).map((q) => q.text) : [];
+  const newest = asks && asks.length > 0 ? asks[asks.length - 1].text : "";
   const res = writeAttentionState(sessionId, {
     ...next,
-    openAsk: fromHim ? false : void 0,
+    openAsk: fromHim || asks && held.length === 0 ? false : void 0,
+    ask: fromHim ? "" : asks ? held[held.length - 1] || newest : void 0,
+    asks: fromHim ? [] : asks || void 0,
     cwd,
     configDir: process.env.CLAUDE_CONFIG_DIR || void 0,
     transcriptPath
   }, { now: startedAt });
   if (res.written) {
     logTransition({ sessionId, previous: res.previous, next, event: "UserPromptSubmit", cwd, transcriptPath, now: startedAt });
+  }
+  if (held.length > 0) {
+    const several = held.length > 1;
+    const additionalContext = `This tab is still marked "needs you", because the user hasn't answered: ${held.slice(-5).map((q) => `"${q || "your earlier question"}"`).join(", ")}${held.length > 5 ? ` and ${held.length - 5} older` : ""}. If nothing you asked holds you up any more, put one of these lines right above your status line, or the mark stays: "Settled: <the question>" (answered somewhere else, or it no longer matters) or "Can wait: <the question>" (still open, but you go on without it).` + (several ? ' Either line counts for all of them. If one of them still holds you up, ask that one again and end with "Status: needs you".' : "");
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext } }));
   }
 })();

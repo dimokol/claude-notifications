@@ -3,13 +3,19 @@
 // Advances the stageId for this session so the next Stop/Notification
 // will be treated as a fresh stage and fire a notification even if its
 // event type matches the previous one. No OS notification, no sound.
+//
+// Whatever this prints lands in the model's context, so it prints one thing
+// only: when a task or another session wakes up a session whose tab is marked
+// for an unanswered question, how to say that the question is settled.
 const fs = require('fs');
 const path = require('path');
 const { getStateDir } = require('./lib/state-paths');
 const { advanceOnPrompt } = require('./lib/stage-dedup');
-const { writeAttentionState } = require('./lib/attention-state');
+const { readAttentionState, writeAttentionState } = require('./lib/attention-state');
 const { logTransition } = require('./lib/attention-log');
 const { shouldSkipForHost } = require('./lib/host-optout');
+const { asksNow } = require('./lib/stop-classifier');
+const { readTurnEntries } = require('./lib/transcript-turn');
 
 (() => {
   // A host that opts out of our notifications gets no stage bookkeeping
@@ -48,19 +54,33 @@ const { shouldSkipForHost } = require('./lib/host-optout');
 
   // He acted: the tab's mark clears. Pids carry over from the last Stop or
   // permission event (this hook is synchronous, so no process walk here).
-  // Must print nothing: UserPromptSubmit stdout is injected into the model's
-  // context.
   const cwd = typeof input.cwd === 'string' ? input.cwd : projectDir;
   const transcriptPath = typeof input.transcript_path === 'string' ? input.transcript_path : undefined;
   const next = { state: 'working', reason: 'prompt' };
+  // Only for sessions that write status lines: nothing else reads the answer.
+  // The last reply's Stop hook may still be running, so its lines count here too.
+  const was = fromHim ? null : readAttentionState(sessionId);
+  const asks = was && was.openAsk && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { maxBytes: 256 * 1024 }) : []) : null;
+  const held = asks ? asks.filter(q => q.holds).map(q => q.text) : [];
+  const newest = asks && asks.length > 0 ? asks[asks.length - 1].text : '';
   const res = writeAttentionState(sessionId, {
     ...next,
-    openAsk: fromHim ? false : undefined,
+    openAsk: fromHim || (asks && held.length === 0) ? false : undefined,
+    ask: fromHim ? '' : asks ? held[held.length - 1] || newest : undefined,
+    asks: fromHim ? [] : asks || undefined,
     cwd,
     configDir: process.env.CLAUDE_CONFIG_DIR || undefined,
     transcriptPath
   }, { now: startedAt });
   if (res.written) {
     logTransition({ sessionId, previous: res.previous, next, event: 'UserPromptSubmit', cwd, transcriptPath, now: startedAt });
+  }
+  if (held.length > 0) {
+    const several = held.length > 1;
+    const additionalContext = `This tab is still marked "needs you", because the user hasn't answered: ${held.slice(-5).map(q => `"${q || 'your earlier question'}"`).join(', ')}${held.length > 5 ? ` and ${held.length - 5} older` : ''}. ` +
+      'If nothing you asked holds you up any more, put one of these lines right above your status line, or the mark stays: ' +
+      '"Settled: <the question>" (answered somewhere else, or it no longer matters) or "Can wait: <the question>" (still open, but you go on without it).' +
+      (several ? ' Either line counts for all of them. If one of them still holds you up, ask that one again and end with "Status: needs you".' : '');
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
   }
 })();

@@ -40,7 +40,7 @@ const { readTerminalNamesCache, lookupCustomName } = require('./lib/terminal-nam
 const { isExecutable, normalizeEditorHost, readEditorHost, safeCliName } = require('./lib/mac-code-cli');
 const { foreignHostApp } = require('./lib/mac-host-app');
 const { shouldSkipForHost } = require('./lib/host-optout');
-const { classifyStop, pendingMail } = require('./lib/stop-classifier');
+const { classifyStop, savedAsks, pendingMail } = require('./lib/stop-classifier');
 const { staleAt } = require('./lib/stale-waits');
 const { leftOpen } = require('./lib/close-check');
 const { allGone, openPeersIn } = require('./lib/peer-status');
@@ -297,19 +297,22 @@ function findClaudePid(chain, configDir) {
       const entries = transcriptPath ? readTurnEntries(transcriptPath) : [];
       const before = readAttentionState(sessionId);
       const mail = pendingMail(entries, before && Array.isArray(before.mail) ? before.mail : []);
-      next = { openAsk: false, mail, ...classifyStop(hookInput, entries, { mail, declares: !!(before && before.declares), openAsk: !!(before && before.openAsk) }) };
+      const handedOff = handedOffAt(sessionId);
+      next = { openAsk: false, ask: '', asks: [], mail, ...classifyStop(hookInput, entries, { mail, declares: !!(before && before.declares), openAsk: !!(before && before.openAsk), asks: savedAsks(before), handedOff }) };
       // Nobody is left to answer: it's his move.
       if (next.reason === 'peer' && await allGone(mail.map(m => m.to))) {
         next = { ...next, state: 'needs-you', reason: 'peer-gone', detail: `${mail[mail.length - 1].to} closed without answering` };
       }
-      const handedOff = handedOffAt(sessionId);
       // No task, cron or mail of its own can end this wait, so it doesn't stay
       // quiet forever. Two exceptions: it names an agent-chat session that is
       // still open, or a fresh tab took the work over and he hasn't written here since.
       const promptAt = entries.length > 0 ? Date.parse(entries[0].timestamp) : 0;
       if (next.reason === 'said' && !(handedOff > promptAt)) {
         next.staleAt = staleAt(hookStartedAt);
-        next.peers = await openPeersIn(next.detail);
+        const { open, answered } = await openPeersIn(next.detail);
+        next.peers = open;
+        // The sweep asks again. The log keeps a trace, to see how often this happens.
+        if (!answered) next.lookup = 'failed';
       }
       // "I'm finished" is a claim; check it before drawing the close mark.
       if (next.state === 'done' && transcriptPath) {
@@ -318,7 +321,7 @@ function findClaudePid(chain, configDir) {
       }
     } else {
       next = question || toolName === 'AskUserQuestion'
-        ? { state: 'needs-you', reason: 'question', detail: question, openAsk: false }
+        ? { state: 'needs-you', reason: 'question', detail: question, openAsk: false, ask: '', asks: [] }
         : { state: 'needs-you', reason: 'permission', detail: toolName };
     }
     const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
