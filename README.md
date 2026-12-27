@@ -35,7 +35,7 @@ Works on **macOS**, **Windows**, and **Linux**, across multiple VS Code windows 
     without me), `Status: done` (no work left here, tab can close).
     Subagents don't carry it.
   ```
-- **An unanswered question stays up.** A session that asked you something keeps needing you when a background task or another agent wakes it, until you reply. New in 3.12: it also ends when the session writes `Settled: <question>` or `Can wait: <question>` above its status line, for example because you answered in another tab. The hook tells the session about these lines when they matter, so you don't have to.
+- **An unanswered question stays up.** A session that asked you something keeps needing you when a background task or another agent wakes it, until you reply. New in 3.12: it also ends when the session writes `Settled: <question>` or `Can wait: <question>` on a line of its own, for example because you answered in another tab. Since 3.12.1 the mark goes while the session still works. The hook tells the session about these lines when they matter, so you don't have to.
 - **A question that holds nothing up doesn't mark the tab.** Above `Status: waiting on <what>`, the session goes on without your answer.
 - **"Done" is checked.** A session that says it's done but has uncommitted edits, unpushed commits, a leftover worktree or an open PR of its own isn't marked done.
 - **Windows: no more leftover sound processes.** PowerShell could stay behind after a sound and keep about 64 MB each time.

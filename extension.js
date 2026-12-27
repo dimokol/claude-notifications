@@ -42,6 +42,7 @@ function getWrapperPaths() {
 }
 const { playSound, playSoundFile, resolveSoundPath, discoverSystemSounds } = require('./lib/sounds');
 const { sweepStaleWaits } = require('./lib/stale-waits');
+const { createSettledCheck, CHECK_MS } = require('./lib/settled-while-working');
 
 const POLL_MS = 400;
 const SWEEP_FIRED_MS = 8000;        // delete fired signal files older than this
@@ -194,6 +195,17 @@ vscode.commands.registerCommand('claudeNotifications.testNotification', () => cm
       .catch(err => log.appendLine(`Stale wait check failed: ${err.message}`));
   }, 5 * 60 * 1000);
   context.subscriptions.push({ dispose: () => clearInterval(staleTimer) });
+
+  // A question the session calls settled while it works loses its mark right away.
+  const checkSettled = createSettledCheck();
+  const settledTimer = setInterval(() => {
+    try {
+      checkSettled().forEach(id => log.appendLine(`Question settled while working: ${id}`));
+    } catch (err) {
+      log.appendLine(`Settled question check failed: ${err.message}`);
+    }
+  }, CHECK_MS);
+  context.subscriptions.push({ dispose: () => clearInterval(settledTimer) });
 
   // --- Window focus handler ---
   context.subscriptions.push(

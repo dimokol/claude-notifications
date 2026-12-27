@@ -199,17 +199,31 @@ const PIXEL = '**Question for you: are you using the Pixel at the moment?**\n- *
 const asked = (text = PIXEL) => [human(), said(text), stopped(), peerWake()];
 const LANES = 'TestsLane is trying once more now.';
 
-test('parseStatus: "Settled" and "Can wait" count right above the status line only', () => {
+test('parseStatus: "Settled" and "Can wait" count on a line of their own, outside a code block', () => {
   const p = parseStatus('It passed.\n\nSettled: are you using the Pixel?\n\nStatus: waiting on CI');
   assert.deepEqual([p.settled, p.canWait, p.body], ['are you using the Pixel?', '', 'It passed.']);
   const both = parseStatus('It passed.\n**Settled:** the Pixel\n`Can wait: your lap`\n**Status: done**');
   assert.deepEqual([both.settled, both.canWait, both.body], ['the Pixel', 'your lap', 'It passed.']);
+  // First in the reply, or in a text the session writes while it works.
+  for (const m of ['Settled: the Pixel.\nIt passed.\n\nStatus: done', 'Settled: the Pixel.\nIt passed.', 'It passed.\n\n```\nnpm test\n```\nSettled: the Pixel.']) {
+    assert.match(parseStatus(m, true).settled, /^the Pixel/, m);
+    assert.doesNotMatch(parseStatus(m, true).body, /Settled/, m);
+  }
+  // A session that never wrote a status line doesn't know the lines (review, 2026-12-27).
+  assert.deepEqual(parseStatus('Settled: the flaky test, it was the clock.'), { status: '', what: '', settled: '', canWait: '', body: 'Settled: the flaky test, it was the clock.' });
+  assert.equal(parseStatus('Run ```npm test``` first.\nSettled: the Pixel\n\nStatus: done').settled, 'the Pixel', 'code inside a line opens no block');
   for (const m of [
-    'Settled: the Pixel.\nIt passed.\n\nStatus: done', // not right above the line
     '```\nSettled: the Pixel\n```\n\nStatus: done', // in a code block
     'All three are settled:\n1. The list stays.\n\nStatus: done',
     'Settled:\n\nStatus: done', // says nothing
-    'Settled: the Pixel', // no status line under it
+    'Write "Settled: the Pixel" above it.\n\nStatus: done',
+    '"Settled: <the question>"\nSettled: <the question>\n\nStatus: done', // the reminder, quoted
+    '````\n```\nSettled: the Pixel\n```\nSettled: the Pixel\n````\n\nStatus: done',
+    '~~~\nSettled: the Pixel\n~~~\n\nStatus: done',
+    '```\nSettled: the Pixel\n\nStatus: done', // never closed
+    'Settled: not yet, I still need your call on the colour.\n\nStatus: done',
+    'Can wait: no, I need this first.\n\nStatus: done',
+    'Can wait: no\n\nStatus: done',
   ]) assert.deepEqual([parseStatus(m).settled, parseStatus(m).canWait], ['', ''], m);
 });
 
@@ -237,17 +251,50 @@ test('a question that can wait takes the mark off and stays open', () => {
   assert.equal(mark('They pass.\n\nStatus: done', turn), 'needs-you/raised', 'closing the tab would lose it');
 });
 
-test('without the line, or with it in the wrong place, the question stays', () => {
+test('without the line, or with it in a code block, the question stays', () => {
   for (const m of [
     `${LANES}\n\nStatus: waiting on TestsLane`,
     `You can ignore my question about the phone.\n\nStatus: waiting on TestsLane`, // 887bafdc 17:54
-    `Settled: the Pixel.\n\n${LANES}\n\nStatus: waiting on TestsLane`,
     `${LANES}\n\n\`\`\`\nSettled: the Pixel\n\`\`\`\n\nStatus: waiting on TestsLane`,
   ]) {
     const r = classifyStop(stop(m), asked());
     assert.deepEqual([r.state, r.reason, r.openAsk], ['needs-you', 'stop', true], m);
     assert.match(r.detail, /are you using the Pixel/);
   }
+});
+
+test('a question settled while the session works stays settled at the end of that turn', () => {
+  // b494ed52 and 4a1a6767, 2026-12-27: he had answered in another tab, and the mark stayed for the whole turn.
+  const early = (text) => [...asked(), said(text), said('The pictures are drawn.')];
+  const now = 'Both are in.\n\nStatus: waiting on the review';
+  assert.equal(mark(now, early('Settled: the Pixel. He told LookMac.\n\nNow the pictures.')), 'waiting/said');
+  assert.equal(mark(now.replace(/waiting on .*/, 'done'), early('Settled: the Pixel')), 'done/declared');
+  const waits = classifyStop(stop(now), early('Can wait: the Pixel'));
+  assert.deepEqual([waits.state, waits.openAsk], ['waiting', undefined]);
+  assert.match(waits.ask, /are you using the Pixel/);
+  // With this stop's own reply already in the transcript, and at every later stop.
+  const turn = [...early('Settled: the Pixel'), said(now), stopped(), taskWake()];
+  assert.equal(mark(now, turn.slice(0, -2)), 'waiting/said');
+  assert.equal(mark('CI is green.\n\nStatus: waiting on Lily', turn), 'waiting/said');
+  // A question in the text before a tool call is still no question to him.
+  assert.equal(mark(now, early('Settled: the Pixel\n\nWhy is the rim dark?')), 'waiting/said');
+  // Asked again after it: open.
+  assert.equal(mark('Are you using the Pixel now?\n\nStatus: needs you', early('Settled: the Pixel')), 'needs-you/stop');
+  assert.equal(mark(now, early('It was our own script.')), 'needs-you/stop', 'only the line counts');
+});
+
+test('a "Can wait" line between tool calls opens no question of its own', () => {
+  const turn = [human(), said('Plan:\nCan wait: the README screenshots'), said('Built.')];
+  assert.equal(mark('Built.\n\nStatus: done', turn), 'done/declared');
+  // With one open before, "one settled, one can wait" still holds.
+  const r = classifyStop(stop('Built.\n\nStatus: waiting on CI'), [...two(), said('Settled: the Pixel\nCan wait: the 24 folders')]);
+  assert.deepEqual([r.state, r.ask], ['waiting', 'the 24 folders']);
+});
+
+test('sessions without status lines are marked as before the lines existed', () => {
+  const turn = [human(), said('Shall I push?'), stopped(), taskWake()];
+  assert.equal(mark('Tests pass.\nSettled: the flaky test, it was the clock.', turn, task, { openAsk: true }), 'needs-you/stop');
+  assert.equal(mark('Built.\nCan wait: the README screenshots.', [human()], task), 'waiting/background');
 });
 
 test('a reply that settles one question and asks a new one needs him', () => {
