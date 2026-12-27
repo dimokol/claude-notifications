@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.12.1] - 2026-12-27
+
+For sessions that end their replies with a `Status:` line.
+
+### Fixed
+- **A question you answered in another tab loses its mark while the session still works.** The answer woke the session, but its tab kept the "needs you" mark until that turn ended, which can take many minutes. The hook now asks the session to write `Settled: <question>` or `Can wait: <question>` as soon as it knows, and the extension takes the mark off within about two seconds. Every open VS Code window needs "Restart Extensions" for this. Until then the mark goes when the turn ends, as in 3.12.0.
+- **A new question could lose its mark right after it was asked.** When a background task or another session woke the tab within milliseconds of that reply, the wake-up was saved first and the question was dropped. The mark only came back at the end of the next turn.
+
+### Changed
+- **Both lines count on any line of their own**, first in a reply or in a text between two tool calls, and once is enough. Before, they had to stand right above the status line. Inside a code block they still mean nothing, and neither does "Settled: not yet" or "Can wait: no".
+
 ## [3.12.0] - 2026-12-27
 
 Almost all of this is for sessions that end their replies with a `Status:` line. The last fix is for every session.

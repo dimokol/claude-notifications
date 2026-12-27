@@ -58,14 +58,15 @@ const { readTurnEntries } = require('./lib/transcript-turn');
   const transcriptPath = typeof input.transcript_path === 'string' ? input.transcript_path : undefined;
   const next = { state: 'working', reason: 'prompt' };
   // Only for sessions that write status lines: nothing else reads the answer.
-  // The last reply's Stop hook may still be running, so its lines count here too.
+  // It may have asked or said so since the file was written: earlier in this turn,
+  // or in a reply whose Stop hook is still running.
   const was = fromHim ? null : readAttentionState(sessionId);
-  const asks = was && was.openAsk && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { maxBytes: 256 * 1024 }) : []) : null;
+  const asks = was && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { since: Date.parse(was.updatedAt) }) : []) : null;
   const held = asks ? asks.filter(q => q.holds).map(q => q.text) : [];
   const newest = asks && asks.length > 0 ? asks[asks.length - 1].text : '';
   const res = writeAttentionState(sessionId, {
     ...next,
-    openAsk: fromHim || (asks && held.length === 0) ? false : undefined,
+    openAsk: fromHim ? false : asks ? held.length > 0 : undefined,
     ask: fromHim ? '' : asks ? held[held.length - 1] || newest : undefined,
     asks: fromHim ? [] : asks || undefined,
     cwd,
@@ -78,9 +79,9 @@ const { readTurnEntries } = require('./lib/transcript-turn');
   if (held.length > 0) {
     const several = held.length > 1;
     const additionalContext = `This tab is still marked "needs you", because the user hasn't answered: ${held.slice(-5).map(q => `"${q || 'your earlier question'}"`).join(', ')}${held.length > 5 ? ` and ${held.length - 5} older` : ''}. ` +
-      'If nothing you asked holds you up any more, put one of these lines right above your status line, or the mark stays: ' +
-      '"Settled: <the question>" (answered somewhere else, or it no longer matters) or "Can wait: <the question>" (still open, but you go on without it).' +
-      (several ? ' Either line counts for all of them. If one of them still holds you up, ask that one again and end with "Status: needs you".' : '');
+      'If nothing you asked holds you up any more, write one of these on a line of its own as soon as you know, before you go on with the work, or the mark stays: ' +
+      '"Settled: <the question>" (answered somewhere else, or it no longer matters) or "Can wait: <the question>" (still open, but you go on without it). Once is enough.' +
+      (several ? ' Either line counts for all of them. If one of them still holds you up, keep the line for the end of your turn, ask that one again there, and end with "Status: needs you".' : '');
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
   }
 })();

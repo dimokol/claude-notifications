@@ -7,7 +7,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { getAttentionPath, readAttentionState } = require('../lib/attention-state');
+const { getAttentionPath, readAttentionState, writeAttentionState } = require('../lib/attention-state');
+const { createSettledCheck } = require('../lib/settled-while-working');
 
 const project = path.join(sandboxHome, 'project');
 fs.mkdirSync(path.join(project, '.vscode'), { recursive: true });
@@ -46,6 +47,8 @@ function session(id) {
       return readAttentionState(id);
     },
     add,
+    /** A text it writes while it works, before the next tool call. */
+    says: (text) => add({ type: 'assistant', message: { content: [{ type: 'text', text }] } }),
     state: () => readAttentionState(id)
   };
 }
@@ -108,6 +111,7 @@ test('the reminder names every question that holds the session up', () => {
   assert.match(told, /Are you using the Pixel\?/);
   assert.match(told, /May I delete the 24 folders\?/);
   assert.match(told, /all of them/);
+  assert.match(told, /keep the line for the end of your turn/, 'or the open one would lose its mark early');
 });
 
 test('a wake-up that beats the Stop hook goes by the reply itself', () => {
@@ -151,4 +155,196 @@ test('a wake-up keeps showing the question that holds the session up, not a newe
   s.reply('Keep the soft version? I recommend yes.\n\nStatus: waiting on the tests');
   assert.doesNotMatch(s.prompt(TASK, 'task-notification'), /soft version/);
   assert.equal(s.state().ask, 'Are you using the Pixel?');
+});
+
+// ---- settled while the session works (2026-12-27) ----
+
+const log = () => fs.readFileSync(path.join(path.dirname(getAttentionPath('x')), 'log.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+
+test('the mark goes while the session works, as soon as it says so', () => {
+  const s = session('ow-1');
+  const check = createSettledCheck();
+  s.prompt('draw the stickers');
+  s.reply('Does a sticker lie right?\n\nStatus: needs you');
+  assert.deepEqual(check(), []);
+  assert.match(s.prompt(PEER, 'peer'), /as soon as you know/);
+  assert.deepEqual(check(), [], 'nothing said yet');
+  s.says('Reading the mail first.');
+  assert.deepEqual(check(), []);
+  assert.equal(s.state().openAsk, true);
+
+  const { updatedAt } = s.state();
+  s.says('Settled: does a sticker lie right? He told LookMac.\n\nNow the two cards.');
+  assert.deepEqual(check(), ['ow-1']);
+  const now = s.state();
+  assert.deepEqual([now.state, now.openAsk, now.ask, now.asks], ['working', undefined, undefined, undefined]);
+  assert.equal(now.updatedAt, updatedAt, 'no newer than the wake-up, so it cannot beat a hook');
+  assert.deepEqual(check(), [], 'once');
+  const last = log().pop();
+  assert.deepEqual([last.sessionId, last.event, last.to, last.detail], ['ow-1', 'settled', 'working/settled', 'Does a sticker lie right?']);
+
+  // A second wake-up in the same turn has nothing to say, and the turn ends without the mark.
+  assert.equal(s.prompt(TASK, 'task-notification'), '');
+  assert.equal(s.reply('Both cards are in.\n\nStatus: waiting on the review').state, 'waiting');
+});
+
+test('a question that can wait loses the mark while the session works, and stays in the file', () => {
+  const s = session('ow-2');
+  const check = createSettledCheck();
+  s.prompt('draw the stickers');
+  s.reply('Does a sticker lie right?\n\nStatus: needs you');
+  s.prompt(PEER, 'peer');
+  s.says('Can wait: the sticker question');
+  assert.deepEqual(check(), ['ow-2']);
+  assert.deepEqual([s.state().openAsk, s.state().ask], [undefined, 'Does a sticker lie right?']);
+});
+
+test('a second wake-up in the same turn counts what was said since the first', () => {
+  const s = session('ow-3'); // no window open: only the hooks run
+  s.prompt('draw the stickers');
+  s.reply('Does a sticker lie right?\n\nStatus: needs you');
+  s.prompt(PEER, 'peer');
+  s.says('Settled: the sticker question');
+  s.says('The first card is drawn.');
+  assert.equal(s.prompt(TASK, 'task-notification'), '');
+  assert.equal(s.state().openAsk, undefined);
+});
+
+test('what was said before the wake-up, by a subagent or in a code block settles nothing', () => {
+  const s = session('ow-4');
+  const check = createSettledCheck();
+  s.prompt('draw the stickers');
+  s.says('Settled: the colour');
+  s.reply('Does a sticker lie right?\n\nStatus: needs you');
+  s.prompt(PEER, 'peer');
+  s.add({ type: 'assistant', isSidechain: true, message: { content: [{ type: 'text', text: 'Settled: the stickers' }] } });
+  s.add({ type: 'user', message: { content: [{ type: 'tool_result', content: 'Settled: the stickers' }] } });
+  s.says('```\nSettled: the stickers\n```');
+  assert.deepEqual(check(), []);
+  assert.equal(s.state().openAsk, true);
+});
+
+test('a line written in two pieces, or after a large tool result, is found', () => {
+  const s = session('ow-5');
+  const check = createSettledCheck();
+  s.prompt('draw the stickers');
+  s.reply('Does a sticker lie right?\n\nStatus: needs you');
+  s.prompt(PEER, 'peer');
+  assert.deepEqual(check(), []);
+  const line = JSON.stringify({ timestamp: new Date().toISOString(), type: 'assistant', message: { content: [{ type: 'text', text: 'Settled: ναι, οι στικερ' }] } }) + '\n';
+  const bytes = Buffer.from(line);
+  const cut = bytes.indexOf(Buffer.from('ν')) + 1; // inside a two-byte letter
+  const file = s.state().transcriptPath;
+  s.add({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x'.repeat(3 * 1024 * 1024) }] } });
+  fs.appendFileSync(file, bytes.subarray(0, cut));
+  assert.deepEqual(check(), []);
+  fs.appendFileSync(file, bytes.subarray(cut));
+  assert.deepEqual(check(), ['ow-5']);
+});
+
+test('a new question survives a wake-up that beats its Stop hook', () => {
+  // The Stop hook runs async. When the wake-up's hook starts later and writes first, the Stop's write is dropped.
+  const ends = (s, text) => { s.says(text); s.add({ type: 'system', subtype: 'stop_hook_summary' }); };
+  const NEW = 'May I delete the 24 folders?\n\nStatus: needs you';
+  const begin = (id) => {
+    const s = session(id);
+    s.prompt('draw the stickers');
+    s.reply('Which colour?\n\nStatus: needs you');
+    s.prompt(PEER, 'peer');
+    return s;
+  };
+  const kept = (s) => {
+    assert.match(s.prompt(TASK, 'task-notification'), /24 folders/);
+    assert.deepEqual([s.state().openAsk, s.state().ask], [true, 'May I delete the 24 folders?']);
+  };
+  const a = begin('ow-9');
+  a.says('Settled: which colour');
+  ends(a, NEW);
+  kept(a);
+
+  const b = begin('ow-10');
+  b.says('Settled: which colour');
+  assert.deepEqual(createSettledCheck()().filter(id => id === 'ow-10'), ['ow-10'], 'the extension saw it first');
+  ends(b, NEW);
+  kept(b);
+
+  const c = begin('ow-11'); // no status line under it
+  ends(c, 'Settled: which colour\n\nMay I delete the 24 folders?');
+  kept(c);
+
+  const d = session('ow-12'); // nothing open before
+  d.prompt('tidy up');
+  d.reply('On it.\n\nStatus: waiting on the tests');
+  d.prompt(TASK, 'task-notification');
+  ends(d, NEW);
+  kept(d);
+
+  // The first question, still open, is not forgotten either.
+  const e = begin('ow-13');
+  ends(e, NEW);
+  assert.match(e.prompt(TASK, 'task-notification'), /Which colour.*24 folders/);
+});
+
+test('the check leaves a finished reply to its Stop hook, so the two do not write at once', () => {
+  const s = session('ow-14');
+  s.prompt('draw the stickers');
+  s.reply('Which colour?\n\nStatus: needs you');
+  s.prompt(PEER, 'peer');
+  s.says('Blue it is.\n\nSettled: which colour\nStatus: waiting on the review');
+  assert.deepEqual(createSettledCheck()().filter(id => id === 'ow-14'), []);
+});
+
+test('the mark also goes when a permission prompt came in between', () => {
+  const s = session('ow-15');
+  const check = createSettledCheck();
+  s.prompt('draw the stickers');
+  s.reply('Which colour?\n\nStatus: needs you');
+  s.prompt(PEER, 'peer');
+  writeAttentionState('ow-15', { state: 'needs-you', reason: 'permission', detail: 'Bash' });
+  s.says('Settled: which colour');
+  assert.deepEqual(check().filter(id => id === 'ow-15'), ['ow-15']);
+  // A prompt that is still up keeps its own mark.
+  assert.deepEqual([s.state().state, s.state().reason, s.state().detail, s.state().openAsk], ['needs-you', 'permission', 'Bash', undefined]);
+});
+
+test('a second wake-up finds the line behind a lot of tool output', () => {
+  const s = session('ow-16');
+  s.prompt('draw the stickers');
+  s.reply('Which colour?\n\nStatus: needs you');
+  s.prompt(PEER, 'peer');
+  s.says('Settled: which colour');
+  for (let i = 0; i < 6; i++) s.add({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x'.repeat(200 * 1024) }] } });
+  assert.equal(s.prompt(TASK, 'task-notification'), '');
+  assert.equal(s.state().openAsk, undefined);
+});
+
+test('a hook that writes first wins over the check', () => {
+  const s = session('ow-6');
+  s.prompt('draw the stickers');
+  s.reply('Does a sticker lie right?\n\nStatus: needs you');
+  s.prompt(PEER, 'peer');
+  s.says('Settled: the stickers');
+  const check = createSettledCheck({ write: (id, fields, opts) => {
+    // The Stop hook lands between the check's read and its write.
+    writeAttentionState(id, { state: 'needs-you', reason: 'stop', openAsk: true, ask: 'And now?' });
+    return writeAttentionState(id, fields, opts);
+  } });
+  assert.deepEqual(check(), []);
+  assert.deepEqual([s.state().state, s.state().ask], ['needs-you', 'And now?']);
+});
+
+test('the check copes with a missing folder, a missing transcript and sessions without status lines', () => {
+  const dir = path.dirname(getAttentionPath('x'));
+  const away = `${dir}-away`;
+  const check = createSettledCheck();
+  fs.renameSync(dir, away);
+  try { assert.deepEqual(check(), []); } finally { fs.renameSync(away, dir); }
+  writeAttentionState('ow-7', { state: 'working', reason: 'prompt', openAsk: true, ask: 'A?', declares: true, transcriptPath: path.join(sandboxHome, 'gone.jsonl') });
+  const s = session('ow-8');
+  s.prompt('build it');
+  s.reply('Shall I push?');
+  s.prompt(TASK, 'task-notification');
+  s.says('Settled: the push');
+  assert.deepEqual(check(), []);
+  assert.equal(readAttentionState('ow-7').openAsk, true);
 });

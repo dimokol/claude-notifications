@@ -28,6 +28,17 @@ test('finds the human prompt across small chunks, skipping a torn first line', (
   assert.equal(entries[0].message.content, 'start');
 });
 
+test('with `since`, reads no further back than that time', () => {
+  const f = path.join(dir, 'since.jsonl');
+  const at = (i) => new Date(Date.parse('2026-12-27T10:00:00Z') + i * 1000).toISOString();
+  let body = line(human('old'));
+  for (let i = 0; i < 100; i++) body += line({ ...asst('y'.repeat(100)), timestamp: at(i) });
+  fs.writeFileSync(f, body);
+  const entries = readTurnEntries(f, { chunkBytes: 512, since: Date.parse(at(90)) });
+  assert.ok(entries.length >= 10 && entries.length < 40, String(entries.length));
+  assert.ok(Date.parse(entries[0].timestamp) <= Date.parse(at(90)));
+});
+
 test('with no human prompt inside the cap, returns what it read', () => {
   const f = path.join(dir, 'c.jsonl');
   let body = line(human('old'));

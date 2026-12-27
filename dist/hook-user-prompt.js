@@ -482,13 +482,14 @@ var require_declared_status = __commonJS({
     var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
     var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))[\s*_`.]*$/i;
     var EARLIER_QUESTION = /^[\s*_`]*(settled|can wait)[*_]*:[\s*_`]*(\S.*?)[\s*_`]*$/i;
-    var NO_QUESTION = /^(none|nothing|n\/a)\b/i;
+    var NO_QUESTION = /^((none|nothing|n\/a|not)\b|no([,.]|$)|<)/i;
+    var FENCE = /^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
     var ON_HIM = /^(you|your (answer|go|ok|okay|reply|decision|choice|pick|call|word))\b(?!.*\b(tab|session)\b)/i;
     var ASKS = /\?(?![\w=&./?])/;
     var ENDS_WITH_QUESTION = /\?[\s*_)"'`\u201d]*$/;
     var QUESTION_MARKER = /^[\s*_#>-]*\u2753|\?[\s*_)"'`\u201d(]*(i['\u2019]?d? recommend|i['\u2019]d (say|let|go|do|pick|keep|leave|wait)\b|recommended\b|my pick\b|\u27a1)/i;
     var ERRAND = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\bopen on your side\b|\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b/i;
-    function parseStatus(msg) {
+    function parseStatus(msg, declares = false) {
       const all = typeof msg === "string" ? msg.trimEnd() : "";
       const withoutTip = (t) => t.replace(TIP_BLOCK, "").trimEnd();
       for (const text of [all, withoutTip(all)]) {
@@ -496,17 +497,28 @@ var require_declared_status = __commonJS({
         const m = STATUS_LINE.exec(text.slice(at));
         if (m) return { status: m[1] ? "needs-you" : m[3] ? "done" : "waiting", what: m[2] || "", ...earlierQuestions(withoutTip(text.slice(0, at).trimEnd())) };
       }
-      return { status: "", what: "", settled: "", canWait: "", body: withoutTip(all) };
+      return { status: "", what: "", ...declares ? earlierQuestions(withoutTip(all)) : { settled: "", canWait: "", body: withoutTip(all) } };
     }
-    function earlierQuestions(body) {
+    function earlierQuestions(text) {
       const said = { settled: "", canWait: "" };
-      for (; ; ) {
-        const at = body.lastIndexOf("\n") + 1;
-        const m = EARLIER_QUESTION.exec(body.slice(at));
-        if (!m) return { ...said, body };
-        if (!NO_QUESTION.test(m[2])) said[/^s/i.test(m[1]) ? "settled" : "canWait"] = m[2];
-        body = body.slice(0, at).trimEnd();
-      }
+      let block = "";
+      const body = text.split("\n").filter((line) => {
+        const fence = FENCE.exec(line);
+        if (block) {
+          if (fence && fence[1].startsWith(block) && !fence[2].trim()) block = "";
+          return true;
+        }
+        if (fence) {
+          block = fence[1];
+          return true;
+        }
+        const m = EARLIER_QUESTION.exec(line);
+        if (!m) return true;
+        const kind = /^s/i.test(m[1]) ? "settled" : "canWait";
+        if (!NO_QUESTION.test(m[2])) said[kind] = said[kind] || m[2];
+        return false;
+      }).join("\n").trimEnd();
+      return { ...said, body };
     }
     function leftForHim(body, declared = false) {
       const text = body.replace(/```[\s\S]*?```/g, "").trimEnd();
@@ -571,24 +583,35 @@ var require_stop_classifier = __commonJS({
       });
       return at;
     }
-    function earlierStops(entries) {
+    function assistantText(e) {
+      if (!e || e.type !== "assistant" || e.isSidechain || !e.message) return "";
+      const content = e.message.content;
+      const t = typeof content === "string" ? content : textOf(Array.isArray(content) ? content.filter((b) => b && b.type === "text") : []);
+      return t.trim() ? t : "";
+    }
+    function textsSoFar(entries) {
       const start = Math.max(0, lastReply(entries));
       const marked = entries.some(isStop);
       const out = [];
-      let last = "";
+      let last = null;
+      const flush = (more) => {
+        if (last) out.push({ ...last, ...more });
+        last = null;
+      };
       for (let i = start; i < entries.length; i++) {
         const e = entries[i];
         const origin = entryOrigin(e);
         if (marked ? isStop(e) : origin && origin !== "human") {
-          if (last) out.push({ text: last, at: Date.parse(e.timestamp) });
-          last = "";
-        } else if (e.type === "assistant" && !e.isSidechain && e.message) {
-          const content = e.message.content;
-          const blocks = Array.isArray(content) ? content.filter((b) => b && b.type === "text") : [];
-          const t = typeof content === "string" ? content : textOf(blocks);
-          if (t.trim()) last = t;
+          flush({ at: Date.parse(e.timestamp), midTurn: false });
+          continue;
         }
+        const text = assistantText(e);
+        if (!text) continue;
+        flush();
+        const written = Date.parse(e.timestamp);
+        last = { text, written, at: written, midTurn: true };
       }
+      flush();
       return out;
     }
     function entryOrigin(entry) {
@@ -670,38 +693,46 @@ var require_stop_classifier = __commonJS({
     function shown(line) {
       return cap(questionPart(line, MAX_DETAIL));
     }
+    function askIn({ status, body }) {
+      return status === "needs-you" ? askOf(body) : leftForHim(body, !!status);
+    }
     function savedAsks(s) {
       if (!s) return [];
       if (Array.isArray(s.asks)) return s.asks.filter((q) => q && typeof q.text === "string");
       if (!s.openAsk && !s.ask) return [];
       return [{ text: s.ask || s.detail || "", holds: !!s.openAsk }];
     }
-    function afterReply(asks, reply, left) {
+    function afterReply(asks, reply, left, midTurn = false) {
       let open = asks;
       if (reply.settled) open = [];
-      if (reply.canWait) open = open.length > 0 ? open.map((q) => ({ ...q, holds: false })) : [{ text: shown(reply.canWait), holds: false }];
+      if (reply.canWait && open.length > 0) open = open.map((q) => ({ ...q, holds: false }));
+      else if (reply.canWait && !(midTurn && asks.length === 0)) open = [{ text: shown(reply.canWait), holds: false }];
       if (!left) return open;
       const text = shown(left);
       const same = open.find((q) => q.text === text);
       return [...open.filter((q) => q !== same), { text, holds: holdsUp(reply) || !!(same && same.holds) }];
     }
-    function carriedAsks(msg, entries, { openAsk, handedOff = 0, ...saved }) {
+    function carriedAsks(msg, entries, { openAsk, declares, handedOff = 0, ...saved }) {
       const outOfReach = lastReply(entries) < 0 && !(entries.length > 0 && handedOff > Date.parse(entries[0].timestamp));
       let asks = outOfReach ? savedAsks({ openAsk, ...saved }) : [];
-      for (const { text, at } of earlierStops(entries)) {
+      for (const { text, at, midTurn } of textsSoFar(entries)) {
         if (text === msg) continue;
         if (handedOff > at) continue;
-        const reply = parseStatus(text);
-        const needsHim = reply.status === "needs-you" || !reply.status && openAsk;
-        asks = afterReply(asks, reply, needsHim ? askOf(reply.body) : leftForHim(reply.body, !!reply.status));
+        const reply = parseStatus(text, declares);
+        const left = midTurn ? "" : !reply.status && openAsk ? askOf(reply.body) : askIn(reply);
+        asks = afterReply(asks, reply, left, midTurn);
       }
       return asks;
     }
     function asksNow2(state, entries) {
-      const asks = savedAsks(state);
-      const last = entries.filter((e) => e && e.type === "assistant" && !e.isSidechain && e.message && Array.isArray(e.message.content)).map((e) => textOf(e.message.content.filter((b) => b && b.type === "text"))).filter((t) => t.trim()).pop();
-      const reply = parseStatus(last || "");
-      return reply.settled || reply.canWait ? afterReply(asks, reply, reply.status === "needs-you" ? askOf(reply.body) : leftForHim(reply.body, true)) : asks;
+      let asks = savedAsks(state);
+      for (const { text, written, midTurn } of textsSoFar(entries)) {
+        if (!(written >= Date.parse(state.updatedAt))) continue;
+        const reply = parseStatus(text, true);
+        const working = midTurn && !reply.status;
+        asks = afterReply(asks, reply, working ? "" : reply.status ? askIn(reply) : askOf(reply.body), working);
+      }
+      return asks;
     }
     function askOf(body) {
       return leftForHim(body, true) || body.split("\n").reverse().find((l) => ASKS.test(l)) || leftForHim(body) || firstLine(body) || "needs you";
@@ -710,11 +741,11 @@ var require_stop_classifier = __commonJS({
       const p = payload && typeof payload === "object" ? payload : {};
       const msg = typeof p.last_assistant_message === "string" ? p.last_assistant_message : "";
       const turn = Array.isArray(entries) ? entries.filter((e) => e && typeof e === "object") : [];
-      const reply = parseStatus(msg);
+      const reply = parseStatus(msg, opts.declares);
       const { status, what, body } = reply;
       const declares = !!(opts.declares || status);
       const result = (state, reason, detail, more) => ({ state, reason, detail: cap(detail), ...declares && { declares }, ...more });
-      const before = carriedAsks(msg, turn, opts);
+      const before = carriedAsks(msg, turn, { ...opts, declares });
       const needsHim = (reason, line) => {
         const text = shown(line);
         const asks2 = [...afterReply(before, reply, "").filter((q) => q.text !== text), { text, holds: true }];
@@ -765,7 +796,7 @@ var require_transcript_turn = __commonJS({
       }
       return out;
     }
-    function readTurnEntries2(transcriptPath, { chunkBytes = DEFAULT_CHUNK, maxBytes = DEFAULT_MAX } = {}) {
+    function readTurnEntries2(transcriptPath, { chunkBytes = DEFAULT_CHUNK, maxBytes = DEFAULT_MAX, since } = {}) {
       let fd;
       try {
         fd = fs2.openSync(transcriptPath, "r");
@@ -778,7 +809,8 @@ var require_transcript_turn = __commonJS({
           for (let i = entries.length - 1; i >= 0; i--) {
             if (entryOrigin(entries[i]) === "human") return entries.slice(i);
           }
-          if (window >= size || window >= maxBytes) return entries;
+          const oldest = entries.find((e) => e && e.timestamp);
+          if (window >= size || window >= maxBytes || oldest && Date.parse(oldest.timestamp) <= since) return entries;
           window = Math.min(window * 2, size, maxBytes);
         }
       } catch (_) {
@@ -834,12 +866,12 @@ var { readTurnEntries } = require_transcript_turn();
   const transcriptPath = typeof input.transcript_path === "string" ? input.transcript_path : void 0;
   const next = { state: "working", reason: "prompt" };
   const was = fromHim ? null : readAttentionState(sessionId);
-  const asks = was && was.openAsk && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { maxBytes: 256 * 1024 }) : []) : null;
+  const asks = was && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { since: Date.parse(was.updatedAt) }) : []) : null;
   const held = asks ? asks.filter((q) => q.holds).map((q) => q.text) : [];
   const newest = asks && asks.length > 0 ? asks[asks.length - 1].text : "";
   const res = writeAttentionState(sessionId, {
     ...next,
-    openAsk: fromHim || asks && held.length === 0 ? false : void 0,
+    openAsk: fromHim ? false : asks ? held.length > 0 : void 0,
     ask: fromHim ? "" : asks ? held[held.length - 1] || newest : void 0,
     asks: fromHim ? [] : asks || void 0,
     cwd,
@@ -851,7 +883,7 @@ var { readTurnEntries } = require_transcript_turn();
   }
   if (held.length > 0) {
     const several = held.length > 1;
-    const additionalContext = `This tab is still marked "needs you", because the user hasn't answered: ${held.slice(-5).map((q) => `"${q || "your earlier question"}"`).join(", ")}${held.length > 5 ? ` and ${held.length - 5} older` : ""}. If nothing you asked holds you up any more, put one of these lines right above your status line, or the mark stays: "Settled: <the question>" (answered somewhere else, or it no longer matters) or "Can wait: <the question>" (still open, but you go on without it).` + (several ? ' Either line counts for all of them. If one of them still holds you up, ask that one again and end with "Status: needs you".' : "");
+    const additionalContext = `This tab is still marked "needs you", because the user hasn't answered: ${held.slice(-5).map((q) => `"${q || "your earlier question"}"`).join(", ")}${held.length > 5 ? ` and ${held.length - 5} older` : ""}. If nothing you asked holds you up any more, write one of these on a line of its own as soon as you know, before you go on with the work, or the mark stays: "Settled: <the question>" (answered somewhere else, or it no longer matters) or "Can wait: <the question>" (still open, but you go on without it). Once is enough.` + (several ? ' Either line counts for all of them. If one of them still holds you up, keep the line for the end of your turn, ask that one again there, and end with "Status: needs you".' : "");
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext } }));
   }
 })();
