@@ -1306,10 +1306,14 @@ var require_declared_status = __commonJS({
     var EARLIER_QUESTION = /^[\s*_`]*(settled|can wait)[*_]*:[\s*_`]*(\S.*?)[\s*_`]*$/i;
     var NO_QUESTION = /^((none|nothing|n\/a|not)\b|no([,.]|$)|<)/i;
     var FENCE = /^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
-    var ON_HIM = /^(you|your (answer|go|ok|okay|reply|decision|choice|pick|call|word))\b(?!.*\b(tab|session)\b)/i;
+    var ASKED_ELSEWHERE = /(^|; )your (\w+ )?(answers?|go|ok|okay|reply|decisions?|choices?|picks?|call|word|yes)\b.*\b(tab|session)\b/i;
     var ASKS = /\?(?![\w=&./?])/;
     var ENDS_WITH_QUESTION = /\?[\s*_)"'`\u201d]*$/;
     var QUESTION_MARKER = /^[\s*_#>-]*\u2753|\?[\s*_)"'`\u201d(]*(i['\u2019]?d? recommend|i['\u2019]d (say|let|go|do|pick|keep|leave|wait)\b|recommended\b|my pick\b|\u27a1)/i;
+    var NUMBERED = /^[\s*_]*\d+[.)]/;
+    var LABELLED = /^[^.?!]*\b((for|from) you|still open|one (more )?question|your (pick|call|choice))\b/i;
+    var ANSWERED = /\?[\s*_)]*(yes|no|not)\b/i;
+    var IN_ANOTHER_TAB = /^[^?]*\bin (?!this\b)[^?:]*\btab\b|\banswer in (?!this\b)[^.?]*\btab\b/i;
     var ERRAND = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\bopen on your side\b|\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b/i;
     function parseStatus(msg, declares = false) {
       const all = typeof msg === "string" ? msg.trimEnd() : "";
@@ -1321,20 +1325,24 @@ var require_declared_status = __commonJS({
       }
       return { status: "", what: "", ...declares ? earlierQuestions(withoutTip(all)) : { settled: "", canWait: "", body: withoutTip(all) } };
     }
+    function inCode(lines) {
+      let block = "";
+      return lines.map((line) => {
+        const fence = FENCE.exec(line);
+        if (!block) {
+          if (fence) block = fence[1];
+          return !!fence;
+        }
+        if (fence && fence[1].startsWith(block) && !fence[2].trim()) block = "";
+        return true;
+      });
+    }
     function earlierQuestions(text) {
       const said = { settled: "", canWait: "" };
-      let block = "";
-      const body = text.split("\n").filter((line) => {
-        const fence = FENCE.exec(line);
-        if (block) {
-          if (fence && fence[1].startsWith(block) && !fence[2].trim()) block = "";
-          return true;
-        }
-        if (fence) {
-          block = fence[1];
-          return true;
-        }
-        const m = EARLIER_QUESTION.exec(line);
+      const all = text.split("\n");
+      const code = inCode(all);
+      const body = all.filter((line, i) => {
+        const m = code[i] ? null : EARLIER_QUESTION.exec(line);
         if (!m) return true;
         const kind = /^s/i.test(m[1]) ? "settled" : "canWait";
         if (!NO_QUESTION.test(m[2])) said[kind] = said[kind] || m[2];
@@ -1343,10 +1351,23 @@ var require_declared_status = __commonJS({
       return { ...said, body };
     }
     function leftForHim(body, declared = false) {
-      const text = body.replace(/```[\s\S]*?```/g, "").trimEnd();
+      const all = body.split("\n");
+      const code = inCode(all);
+      const text = all.filter((_, i) => !code[i]).join("\n").trimEnd();
       const lines = (t) => t.split("\n").map((l) => l.trim()).filter(Boolean);
       const lastParagraph = text.split(/\n\s*\n/).pop();
-      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(l)) || lines(text).find((l) => QUESTION_MARKER.test(l)) || !declared && lines(text).find((l) => ERRAND.test(l)) || "";
+      const here = (l) => !declared || !IN_ANOTHER_TAB.test(l) || /\bhere\b/i.test(l);
+      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(unquoted(l)) && here(l)) || lines(text).find((l) => QUESTION_MARKER.test(unquoted(l)) && here(l)) || lines(text).find((l) => declared ? asksHim(unquoted(l)) && here(l) : ERRAND.test(l)) || "";
+    }
+    function asksHim(line) {
+      return ASKS.test(line) && (NUMBERED.test(line) || LABELLED.test(line)) && !ANSWERED.test(line);
+    }
+    function unquoted(line) {
+      return line.startsWith(">") ? "" : line.replace(/"[^"]*"|\u201c[^\u201d]*\u201d|`[^`]*`/g, '""');
+    }
+    function askedHere({ status, what, body }) {
+      const left = leftForHim(body, !!status);
+      return status === "waiting" && ASKED_ELSEWHERE.test(what) && !/\bhere\b/i.test(left) ? "" : left;
     }
     function questionPart(line, max) {
       const at = line.search(ASKS);
@@ -1354,17 +1375,14 @@ var require_declared_status = __commonJS({
       const before = [...line.slice(0, at).matchAll(/[.!][*_)"'`\u201d]*\s+/g)].pop();
       return before ? line.slice(before.index + before[0].length) : line;
     }
-    function holdsUp({ status, what }) {
-      return status !== "waiting" || ON_HIM.test(what);
-    }
-    module2.exports = { parseStatus, leftForHim, holdsUp, questionPart, ASKS };
+    module2.exports = { parseStatus, leftForHim, askedHere, questionPart, ASKS };
   }
 });
 
 // lib/stop-classifier.js
 var require_stop_classifier = __commonJS({
   "lib/stop-classifier.js"(exports2, module2) {
-    var { parseStatus, leftForHim, holdsUp, questionPart, ASKS } = require_declared_status();
+    var { parseStatus, leftForHim, askedHere, questionPart, ASKS } = require_declared_status();
     var MAX_DETAIL = 120;
     var MAX_ASKS = 20;
     var AGENT_CHAT_POST = "mcp__agent-chat__post";
@@ -1515,24 +1533,23 @@ var require_stop_classifier = __commonJS({
     function shown(line) {
       return cap(questionPart(line, MAX_DETAIL));
     }
-    function askIn({ status, body }) {
-      return status === "needs-you" ? askOf(body) : leftForHim(body, !!status);
+    function askIn(reply) {
+      return reply.status === "needs-you" ? askOf(reply.body) : askedHere(reply);
+    }
+    function question(text) {
+      return { text, holds: true };
     }
     function savedAsks2(s) {
       if (!s) return [];
-      if (Array.isArray(s.asks)) return s.asks.filter((q) => q && typeof q.text === "string");
-      if (!s.openAsk && !s.ask) return [];
-      return [{ text: s.ask || s.detail || "", holds: !!s.openAsk }];
+      if (Array.isArray(s.asks)) return s.asks.filter((q) => q && typeof q.text === "string").map((q) => question(q.text));
+      return s.openAsk || s.ask ? [question(s.ask || s.detail || "")] : [];
     }
     function afterReply(asks, reply, left, midTurn = false) {
-      let open = asks;
-      if (reply.settled) open = [];
-      if (reply.canWait && open.length > 0) open = open.map((q) => ({ ...q, holds: false }));
-      else if (reply.canWait && !(midTurn && asks.length === 0)) open = [{ text: shown(reply.canWait), holds: false }];
+      let open = reply.settled ? [] : asks;
+      if (reply.canWait && open.length === 0 && !(midTurn && asks.length === 0)) open = [question(shown(reply.canWait))];
       if (!left) return open;
       const text = shown(left);
-      const same = open.find((q) => q.text === text);
-      return [...open.filter((q) => q !== same), { text, holds: holdsUp(reply) || !!(same && same.holds) }];
+      return [...open.filter((q) => q.text !== text), question(text)];
     }
     function carriedAsks(msg, entries, { openAsk, declares, handedOff = 0, ...saved }) {
       const outOfReach = lastReply(entries) < 0 && !(entries.length > 0 && handedOff > Date.parse(entries[0].timestamp));
@@ -1568,20 +1585,16 @@ var require_stop_classifier = __commonJS({
       const declares = !!(opts.declares || status);
       const result = (state, reason, detail, more) => ({ state, reason, detail: cap(detail), ...declares && { declares }, ...more });
       const before = carriedAsks(msg, turn, { ...opts, declares });
-      const needsHim = (reason, line) => {
-        const text = shown(line);
-        const asks2 = [...afterReply(before, reply, "").filter((q) => q.text !== text), { text, holds: true }];
-        return result("needs-you", reason, text, { openAsk: true, ask: text, asks: asks2.slice(-MAX_ASKS) });
-      };
-      if (status === "needs-you") return needsHim("stop", askOf(body));
-      const own = leftForHim(body, !!status);
-      const asks = afterReply(before, reply, own).slice(-MAX_ASKS);
-      const newest = asks.length > 0 ? asks[asks.length - 1].text : "";
-      const held = asks.filter((q) => q.holds && q.text !== shown(own)).pop();
-      if (held) return { ...needsHim("stop", held.text), asks };
-      if (newest && (status !== "waiting" || asks.some((q) => q.holds))) return needsHim(status ? "raised" : "undeclared", newest);
-      if (!status && declares) return needsHim("undeclared", firstLine(body));
-      const waiting = (reason, detail) => result("waiting", reason, detail, newest ? { ask: newest, asks } : void 0);
+      const asks = afterReply(before, reply, askIn(reply));
+      const needsHim = (reason, text, open) => result("needs-you", reason, text, { openAsk: true, ask: text, asks: open.slice(-MAX_ASKS) });
+      if (asks.length > 0) {
+        const { text } = asks[asks.length - 1];
+        const older = reply.settled ? [] : before;
+        const overruled = status !== "needs-you" && status && !older.some((q) => q.text === text);
+        return needsHim(overruled ? "raised" : status || older.length > 0 ? "stop" : "undeclared", text, asks);
+      }
+      if (!status && declares) return needsHim("undeclared", firstLine(body), [question(firstLine(body))]);
+      const waiting = (reason, detail) => result("waiting", reason, detail);
       const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
       const crons = Array.isArray(p.session_crons) ? p.session_crons : [];
       if (tasks.length > 0 || crons.length > 0) {
