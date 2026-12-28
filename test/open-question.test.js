@@ -61,7 +61,7 @@ test('a wake-up under an open question tells the session how to take it back', (
   const told = s.prompt(TASK, 'task-notification');
   assert.match(told, /Are you using the Pixel at the moment\?/);
   assert.match(told, /Settled:/);
-  assert.match(told, /Can wait:/);
+  assert.doesNotMatch(told, /Can wait/i);
   // Terminal Resume keeps the mark while it works.
   assert.deepEqual([s.state().state, s.state().openAsk], ['working', true]);
 
@@ -76,14 +76,25 @@ test('a wake-up under an open question tells the session how to take it back', (
   assert.equal(s.prompt(TASK, 'task-notification'), '', 'nothing left to say');
 });
 
-test('no reminder when there is no mark to take off', () => {
+test('a question the session goes on without is marked, and the reminder names it', () => {
   const s = session('oq-2');
   s.prompt('build it');
-  // Open, but it holds nothing up: no mark, and it stays in the file for the button.
   const w = s.reply('Keep the soft version? I recommend yes.\n\nStatus: waiting on the tests');
-  assert.deepEqual([w.state, w.openAsk, w.ask], ['waiting', undefined, 'Keep the soft version? I recommend yes.']);
-  assert.equal(s.prompt(TASK, 'task-notification'), '');
-  assert.equal(s.state().ask, 'Keep the soft version? I recommend yes.', 'kept while it works');
+  assert.deepEqual([w.state, w.openAsk, w.ask], ['needs-you', true, 'Keep the soft version? I recommend yes.']);
+  assert.match(s.prompt(TASK, 'task-notification'), /Keep the soft version\?/);
+  assert.deepEqual([s.state().state, s.state().openAsk], ['working', true], 'kept while it works');
+  s.prompt('yes, keep it');
+  assert.deepEqual([s.state().openAsk, s.state().ask], [undefined, undefined]);
+  assert.equal(s.reply('Kept.\n\nStatus: waiting on the tests').state, 'waiting');
+  assert.equal(s.prompt(TASK, 'task-notification'), '', 'nothing open, nothing to say');
+});
+
+test('a question 3.12 kept without a mark gets it at the next wake-up', () => {
+  const s = session('oq-10');
+  s.prompt('build it');
+  writeAttentionState('oq-10', { state: 'waiting', reason: 'said', detail: 'CI', declares: true, ask: 'Keep it?', asks: [{ text: 'Keep it?', holds: false }] });
+  assert.match(s.prompt(TASK, 'task-notification'), /Keep it\?/);
+  assert.equal(s.state().openAsk, true);
 });
 
 test('his own reply prints nothing and closes the question', () => {
@@ -125,14 +136,14 @@ test('a wake-up that beats the Stop hook goes by the reply itself', () => {
   assert.deepEqual([s.state().openAsk, s.state().asks], [undefined, undefined]);
 });
 
-test('a question that can wait stays in the file when the wake-up beats the Stop hook', () => {
+test('"Can wait" keeps the mark when the wake-up beats the Stop hook', () => {
   const s = session('oq-7');
   s.prompt('build it');
   s.reply('Are you using the Pixel?\n\nStatus: needs you');
   s.prompt(TASK, 'task-notification');
   s.add({ type: 'assistant', message: { content: [{ type: 'text', text: 'On it.\n\nCan wait: the Pixel\nStatus: waiting on TestsLane' }] } });
-  assert.equal(s.prompt(TASK, 'task-notification'), '');
-  assert.deepEqual([s.state().openAsk, s.state().ask], [undefined, 'Are you using the Pixel?']);
+  assert.match(s.prompt(TASK, 'task-notification'), /Are you using the Pixel\?/);
+  assert.deepEqual([s.state().openAsk, s.state().ask], [true, 'Are you using the Pixel?']);
 });
 
 test('a state file from 3.11.4 keeps its question', () => {
@@ -147,14 +158,14 @@ test('a state file from 3.11.4 keeps its question', () => {
   assert.equal(s.state().openAsk, true);
 });
 
-test('a wake-up keeps showing the question that holds the session up, not a newer one that does not', () => {
+test('a wake-up names both questions and shows the newest', () => {
   const s = session('oq-9');
   s.prompt('build it');
   s.reply('Are you using the Pixel?\n\nStatus: needs you');
   s.prompt(TASK, 'task-notification');
   s.reply('Keep the soft version? I recommend yes.\n\nStatus: waiting on the tests');
-  assert.doesNotMatch(s.prompt(TASK, 'task-notification'), /soft version/);
-  assert.equal(s.state().ask, 'Are you using the Pixel?');
+  assert.match(s.prompt(TASK, 'task-notification'), /Pixel.*soft version/);
+  assert.equal(s.state().ask, 'Keep the soft version? I recommend yes.');
 });
 
 // ---- settled while the session works (2026-12-27) ----
@@ -188,15 +199,16 @@ test('the mark goes while the session works, as soon as it says so', () => {
   assert.equal(s.reply('Both cards are in.\n\nStatus: waiting on the review').state, 'waiting');
 });
 
-test('a question that can wait loses the mark while the session works, and stays in the file', () => {
+test('"Can wait" leaves the mark on while the session works', () => {
   const s = session('ow-2');
   const check = createSettledCheck();
   s.prompt('draw the stickers');
   s.reply('Does a sticker lie right?\n\nStatus: needs you');
   s.prompt(PEER, 'peer');
   s.says('Can wait: the sticker question');
-  assert.deepEqual(check(), ['ow-2']);
-  assert.deepEqual([s.state().openAsk, s.state().ask], [undefined, 'Does a sticker lie right?']);
+  s.says('Settled: the colour\nCan wait: the sticker question');
+  assert.deepEqual(check(), []);
+  assert.equal(s.state().openAsk, true);
 });
 
 test('a second wake-up in the same turn counts what was said since the first', () => {

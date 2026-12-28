@@ -62,12 +62,11 @@ const { readTurnEntries } = require('./lib/transcript-turn');
   // or in a reply whose Stop hook is still running.
   const was = fromHim ? null : readAttentionState(sessionId);
   const asks = was && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { since: Date.parse(was.updatedAt) }) : []) : null;
-  const held = asks ? asks.filter(q => q.holds).map(q => q.text) : [];
-  const newest = asks && asks.length > 0 ? asks[asks.length - 1].text : '';
+  const open = (asks || []).map(q => q.text);
   const res = writeAttentionState(sessionId, {
     ...next,
-    openAsk: fromHim ? false : asks ? held.length > 0 : undefined,
-    ask: fromHim ? '' : asks ? held[held.length - 1] || newest : undefined,
+    openAsk: fromHim ? false : asks ? open.length > 0 : undefined,
+    ask: fromHim ? '' : asks ? open[open.length - 1] || '' : undefined,
     asks: fromHim ? [] : asks || undefined,
     cwd,
     configDir: process.env.CLAUDE_CONFIG_DIR || undefined,
@@ -76,12 +75,11 @@ const { readTurnEntries } = require('./lib/transcript-turn');
   if (res.written) {
     logTransition({ sessionId, previous: res.previous, next, event: 'UserPromptSubmit', cwd, transcriptPath, now: startedAt });
   }
-  if (held.length > 0) {
-    const several = held.length > 1;
-    const additionalContext = `This tab is still marked "needs you", because the user hasn't answered: ${held.slice(-5).map(q => `"${q || 'your earlier question'}"`).join(', ')}${held.length > 5 ? ` and ${held.length - 5} older` : ''}. ` +
-      'If nothing you asked holds you up any more, write one of these on a line of its own as soon as you know, before you go on with the work, or the mark stays: ' +
-      '"Settled: <the question>" (answered somewhere else, or it no longer matters) or "Can wait: <the question>" (still open, but you go on without it). Once is enough.' +
-      (several ? ' Either line counts for all of them. If one of them still holds you up, keep the line for the end of your turn, ask that one again there, and end with "Status: needs you".' : '');
+  if (open.length > 0) {
+    const additionalContext = `This tab is marked "needs you", because the user hasn't answered: ${open.slice(-5).map(q => `"${q || 'your earlier question'}"`).join(', ')}${open.length > 5 ? ` and ${open.length - 5} older` : ''}. ` +
+      'The mark stays until they do, also while you go on without the answer. If it was answered somewhere else, or no longer matters, write "Settled: <the question>" ' +
+      'on a line of its own as soon as you know, before you go on with the work. Once is enough.' +
+      (open.length > 1 ? ' The line counts for all of them. If one of them is still open, keep the line for the end of your turn, ask that one again there, and end with "Status: needs you".' : '');
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
   }
 })();

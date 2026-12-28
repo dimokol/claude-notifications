@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.13.0] - 2026-12-28
+
+For sessions that end their replies with a `Status:` line.
+
+### Changed
+- **Every open question marks the tab.** A question above `Status: waiting on ...` gave no mark since 3.12.0, because the session goes on without the answer. A tab with five questions for you then looked like one with none. It now says "needs you" until you reply there, or the session writes `Settled: <question>`.
+- **`Can wait: <question>` no longer takes the mark off.** The hook no longer offers it, and a session that still writes it only says that the question is open.
+- **More questions are recognised**: one in a numbered list, or behind a label such as "Question for you:" or "Still open:". Before, a question had to end the reply or have a recommendation right behind it.
+
+### Fixed
+- **A question that isn't for you here doesn't mark the tab**: one in quotation marks, a quoted block or code, and one the reply says you answer in another tab.
+
 ## [3.12.1] - 2026-12-27
 
 For sessions that end their replies with a `Status:` line.

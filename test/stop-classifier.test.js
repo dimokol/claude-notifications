@@ -89,24 +89,97 @@ test('"done" under a question is raised', () => {
   }
 });
 
-test('"waiting on" under a question keeps the mark quiet and the question open', () => {
-  // 2026-12-25 and 26: 25 replies marked this way, and all 25 sessions went on without an answer.
+// ---- a question keeps the mark, also while the session goes on (2026-12-28) ----
+
+// 6ca5d2a0, 2026-12-28 01:53, shortened: five questions, no mark. He: "when there are questions
+// for me to answer or anything really, then we should have the 'Need you'".
+const FIVE = `WheelLane's plan is ready. It has five questions, none urgent. Reply "all rec" to take every recommendation:
+
+1. **How far should you turn the wheel for full lock?** The G29 turns 450° each way. *Rec: full lock at 450°.* Matching the car would leave 7% out of reach.
+2. **Should the game remember that force feedback is on?** *Rec: yes.*
+
+WheelLane is still building the parts that don't need the wheel.`;
+
+test('"waiting on" under a question is marked, like "done"', () => {
   const real = [
-    "Your call, no rush: is this the right amount of bend, or do you want more or less? I'd keep it as it is.", // 5b48941d 09:45
-    '**For you, no rush.** Neither of these stops the work:\n1. Should the admin pages be built like these drawings?', // e65b4039 09:05
-    'Does the soft version stay? I recommend yes. I\'m carrying on with it meanwhile, and it can be undone.', // f994de9c 02:41
+    "Your call, no rush: is this the right amount of bend, or do you want more or less? I'd keep it as it is.", // 5b48941d 12-26 09:45
+    '**For you, no rush.** Neither of these stops the work:\n1. Should the admin pages be built like these drawings?', // e65b4039 12-26 09:05
+    'Does the soft version stay? I recommend yes. I\'m carrying on with it meanwhile, and it can be undone.', // f994de9c 12-26 02:41
+    FIVE,
   ];
   for (const m of real) {
-    const asked = `${m}\n\nStatus: waiting on the Mac's queue`;
+    const asked = `${m}\n\nStatus: waiting on CI`;
     const r = classifyStop(stop(asked, task), [human()]);
-    assert.deepEqual([r.state, r.openAsk, m.includes(r.ask)], ['waiting', undefined, true], m);
-    // The next wake-ups don't mark it either, and don't lose it.
-    const later = classifyStop(stop("The tests pass.\n\nStatus: waiting on the review", task), [human(), said(asked), stopped(), taskWake()]);
-    assert.deepEqual([later.state, later.ask], ['waiting', r.ask], m);
-    // Closing the tab would lose it.
-    const end = classifyStop(stop('All merged.\n\nStatus: done'), [human(), said(asked), stopped(), taskWake()]);
-    assert.deepEqual([end.state, end.reason, end.detail], ['needs-you', 'raised', r.ask], m);
+    assert.deepEqual([r.state, r.reason, r.openAsk, m.includes(r.ask.replace(/…$/, '')), r.detail], ['needs-you', 'raised', true, true, r.ask], m);
+    // It stays until he answers, whatever wakes the session and however that turn ends.
+    const later = [human(), said(asked), stopped(), taskWake()];
+    for (const end of ['The tests pass.\n\nStatus: waiting on the review', 'All merged.\n\nStatus: done']) {
+      const l = classifyStop(stop(end, task), later);
+      assert.deepEqual([l.state, l.reason, l.ask], ['needs-you', 'stop', r.ask], m);
+    }
+    // Not after his reply, or once the session says it's settled.
+    assert.equal(mark('On it.\n\nStatus: waiting on the review', [...later, human('keep it')], task), 'waiting/background', m);
+    assert.equal(mark('On it.\n\nSettled: he told LookMac\nStatus: waiting on the review', later, task), 'waiting/background', m);
   }
+});
+
+test('a question he is asked in a numbered list, or after a label, counts wherever it stands', () => {
+  const real = [ // all from replies that ended "waiting on", 2026-12-24 to 27
+    ['1. May I delete about 4 GB of old files? It\'s one list with a section for each session.\n2. **Handovers:** may a session still hand over at red?', '1. May I'], // 09f27027
+    ['**Question for you:** may I also train on the PC at night? It would add a second machine.', '**Question'], // 3cb1dc40
+    ['**Still open:** may I also train on the PC at night? The training code would have to be copied there.', '**Still open'],
+    ['**One question, no rush:** once you\'ve tried the page, should any default key change? I\'ve left them all as they were.', '**One question'], // f59ea80e
+    ['**Your pick:** which wing does the Street build wear: A, B or stock? LookMac recommends A.', '**Your pick'], // 06068778
+    ['One question is still open for you, here or in LookMac\'s tab: which lamp goes on the MX-5? Both are built.', 'One question'], // 4a1a6767
+    ['I haven\'t checked account 3, so the warning may come back in this tab. **Do you want the same change there?** I recommend yes.', 'I haven'], // 677344bf
+    ['1. In LookMac\'s tab: may MX5 delete its 3.85 GB?\n2. Here: may I delete 210 MB of old copies? It says they can go.', '2. Here'], // 09f27027
+  ];
+  for (const [m, ask] of real) {
+    const r = classifyStop(stop(`${m}\n\nThe tests run.\n\nStatus: waiting on CI`, task), [human()]);
+    assert.deepEqual([r.state, r.reason, r.ask && r.ask.startsWith(ask)], ['needs-you', 'raised', true], m);
+  }
+  const none = [
+    '1. **Is anything on my side waiting for the look lane?** No. Your list is back on the PC.\n2. **Does anyone need this Mac quiet?** Not me: nothing heavy runs.', // 6c66107c
+    '- **Is it the same car?** I\'m repeating the main road tests.', // 556d1acd
+    'MX5 is building both versions. After the review you\'ll see them side by side, with one question: which lamp? MX5 and I would put the ribbed one on.', // 7aec69e2
+    '1. **Replays, in PhysicsLink\'s tab:** should every reset start a fresh world? I recommend yes.', // 677344bf
+    '**Question for you, answer in the new tab:** do cones still go through the car? Try standing ones.', // 8829b979
+    '1. **Cones and posts:** do cones still go through the car? Answer in the "Test ground props" tab.', // 6c66107c
+    '1. The dialog says "Delete 24 folders?" now.',
+  ];
+  for (const m of none) assert.equal(mark(`${m}\n\nThe tests run.\n\nStatus: waiting on CI`, [human()], task), 'waiting/background', m);
+  // Sessions that never wrote a status line keep the marks they had.
+  assert.equal(mark(real[0][0] + '\n\nThe tests run.', [human()], task), 'waiting/background');
+});
+
+test('"waiting on" with nothing asked is not marked', () => {
+  for (const m of [
+    'Pushed. The tests run.',
+    'Is it the cache? Yes, and it is fixed.\n\nThe tests run.',
+    'He asked for this in his report:\n\n> Why is it still slow?', // quoted text
+    'The reviewer\'s last line was "Should this ship?"',
+    'Its button now says \u201cShip it?\u201d',
+    'The dialog text is `Delete 24 folders?`',
+    'The prompt it prints:\n\n```\nDelete 24 folders? I recommend yes.\n```',
+    'The prompt it prints:\n\n~~~\n\u2753 Delete 24 folders?\n~~~',
+    'The page is http://localhost:3035/tar/?map=tsabuka',
+  ]) assert.equal(mark(`${m}\n\nStatus: waiting on CI`, [human()], task), 'waiting/background', m);
+  // A question with a quoted word in it is still one.
+  for (const m of ['Should the button say "Ship it"?', 'Rename it to `done?`, or keep it?']) {
+    assert.equal(mark(`${m}\n\nStatus: waiting on CI`, [human()], task), 'needs-you/raised', m);
+  }
+});
+
+test('a question he is asked in another tab does not mark this one', () => {
+  // 1f347cc2, 2026-12-27 15:34: "waiting on ..." is also for a tab that needs him elsewhere, and says where.
+  const roof = "The next steps need answers from you, which LookMac collects in their tab.\n\n2. **Should the roof be matte black?** I'd say yes, in the lighter grey.";
+  for (const on of ["your answers in LookMac's tab", "your answer about the livery design, in LookMac's tab", "your two answers in LookMac's tab", "the review; your two answers go in LookMac's tab"]) {
+    assert.equal(mark(`${roof}\n\nStatus: waiting on ${on}`, [human()], task), 'waiting/background', on);
+  }
+  // 6ca5d2a0, 2026-12-27 14:14: one of them is asked here.
+  assert.equal(mark("**One question for you here:** may I go through the 2.6 GB? I'd say yes.\n\nStatus: waiting on your answers in the LookMac tab and on the Pixel", [human()], task), 'needs-you/raised');
+  // The wait names a tab, the question is this tab's own (06068778, 2026-12-27 15:31).
+  assert.equal(mark("**Your pick, whenever you read the page:** front A or B?\n\nStatus: waiting on LookMac (your yes on the wheels goes in LookMac's tab)", [human()], task), 'needs-you/raised');
 });
 
 test('a question answered with "I\'d say" or "I\'d let" is a question to him too', () => {
@@ -239,16 +312,21 @@ test('a settled question clears the mark, then and at every later stop', () => {
   }
 });
 
-test('a question that can wait takes the mark off and stays open', () => {
-  // d218dbfd: "Drive a lap beside the ghost when you can", then 26 marked replies.
+test('"Can wait" leaves the mark on', () => {
+  // Sessions wrote it from 3.12.0 to 3.12.1, when it took the mark off. He wants one sign for every open question.
   const lap = '1. **Drive a lap beside the ghost.** How does it feel, and does anything about it bother you?\n\nStatus: needs you';
   const waits = 'The tests run.\n\nCan wait: your lap beside the ghost\nStatus: waiting on my tests';
   const r = classifyStop(stop(waits), asked(lap));
-  assert.deepEqual([r.state, r.openAsk], ['waiting', undefined]);
+  assert.deepEqual([r.state, r.openAsk], ['needs-you', true]);
   assert.match(r.ask, /How does it feel/, 'the question itself, so the button leads to it');
   const turn = [...asked(lap), said(waits), stopped(), taskWake()];
-  assert.match(classifyStop(stop('They pass.\n\nStatus: waiting on the review'), turn).ask, /How does it feel/);
-  assert.equal(mark('They pass.\n\nStatus: done', turn), 'needs-you/raised', 'closing the tab would lose it');
+  for (const m of ['They pass.\n\nStatus: waiting on the review', 'They pass.\n\nStatus: done']) assert.match(classifyStop(stop(m), turn).ask, /How does it feel/, m);
+  // Said between two tool calls it changes nothing either.
+  assert.equal(mark('They pass.\n\nStatus: waiting on the review', [...asked(lap), said('Can wait: the lap'), said('The tests run.')]), 'needs-you/stop');
+  // The question stood in the same reply, in words that don't look like one.
+  const own = classifyStop(stop('For the wheel I need the lock angle and the shifter.\n\nCan wait: the two wheel answers\nStatus: waiting on CI', task), [human()]);
+  assert.deepEqual([own.state, own.ask], ['needs-you', 'the two wheel answers']);
+  assert.equal(mark('Done.\n\nStatus: waiting on CI', [human(), said(waits), stopped(), human('it feels fine')], task), 'waiting/background', 'answered');
 });
 
 test('without the line, or with it in a code block, the question stays', () => {
@@ -269,9 +347,6 @@ test('a question settled while the session works stays settled at the end of tha
   const now = 'Both are in.\n\nStatus: waiting on the review';
   assert.equal(mark(now, early('Settled: the Pixel. He told LookMac.\n\nNow the pictures.')), 'waiting/said');
   assert.equal(mark(now.replace(/waiting on .*/, 'done'), early('Settled: the Pixel')), 'done/declared');
-  const waits = classifyStop(stop(now), early('Can wait: the Pixel'));
-  assert.deepEqual([waits.state, waits.openAsk], ['waiting', undefined]);
-  assert.match(waits.ask, /are you using the Pixel/);
   // With this stop's own reply already in the transcript, and at every later stop.
   const turn = [...early('Settled: the Pixel'), said(now), stopped(), taskWake()];
   assert.equal(mark(now, turn.slice(0, -2)), 'waiting/said');
@@ -288,7 +363,7 @@ test('a "Can wait" line between tool calls opens no question of its own', () => 
   assert.equal(mark('Built.\n\nStatus: done', turn), 'done/declared');
   // With one open before, "one settled, one can wait" still holds.
   const r = classifyStop(stop('Built.\n\nStatus: waiting on CI'), [...two(), said('Settled: the Pixel\nCan wait: the 24 folders')]);
-  assert.deepEqual([r.state, r.ask], ['waiting', 'the 24 folders']);
+  assert.deepEqual([r.state, r.ask], ['needs-you', 'the 24 folders']);
 });
 
 test('sessions without status lines are marked as before the lines existed', () => {
@@ -325,10 +400,11 @@ test('a question older than what the hook reads of the transcript stays open', (
   const open = { declares: true, openAsk: true, ask: 'Is that fine?' };
   const r = classifyStop(stop(now), cut, open);
   assert.deepEqual([r.state, r.detail, r.openAsk], ['needs-you', 'Is that fine?', true]);
-  // One that held nothing up stays open without a mark.
-  const w = classifyStop(stop(now), cut, { declares: true, ask: 'Is that fine?' });
-  assert.deepEqual([w.state, w.ask, w.openAsk], ['waiting', 'Is that fine?', undefined]);
-  assert.equal(mark('All in.\n\nStatus: done', cut, {}, { declares: true, ask: 'Is that fine?' }), 'needs-you/raised');
+  // 3.12 kept some open without a mark. They are unanswered too.
+  for (const old of [{ ask: 'Is that fine?' }, { ask: 'Is that fine?', asks: [{ text: 'Is that fine?', holds: false }] }]) {
+    const w = classifyStop(stop(now), cut, { declares: true, ...old });
+    assert.deepEqual([w.state, w.ask, w.openAsk], ['needs-you', 'Is that fine?', true]);
+  }
   // Settled now or in a reply it can still read, handed off, or answered by him: gone.
   assert.equal(classifyStop(stop(now.replace('Status', 'Settled: that\nStatus')), cut, open).ask, undefined);
   const settled = [said('Fine.\n\nSettled: that\nStatus: waiting on the laps'), stopped(), taskWake()];
@@ -336,22 +412,20 @@ test('a question older than what the hook reads of the transcript stays open', (
   assert.equal(mark(now, cut, {}, { ...open, handedOff: Date.parse('2026-12-26T15:10:00Z') }), 'waiting/said');
   assert.equal(mark(now, cut, {}, { ...open, handedOff: Date.parse('2026-12-26T09:00:00Z') }), 'needs-you/stop', 'maybe asked since');
   assert.equal(mark(now, [human('yes'), ...cut], {}, open), 'waiting/said');
-  const waits = classifyStop(stop(now.replace('Status', 'Can wait: that\nStatus')), cut, open);
-  assert.deepEqual([waits.state, waits.ask], ['waiting', 'Is that fine?']);
 });
 
 // ---- more than one open question (review, 2026-12-27) ----
 
 const FOLDERS = 'May I delete the 24 folders?\n\nStatus: needs you';
 const two = () => [...asked(), said(FOLDERS), stopped(), taskWake()];
-const texts = (r) => (r.asks || []).map(q => [q.text.replace(/\*/g, ''), q.holds]);
+const texts = (r) => (r.asks || []).map(q => q.text.replace(/\*/g, ''));
 
 test('every open question is kept, so the reminder can name them all', () => {
   const r = classifyStop(stop('CI is green.\n\nStatus: waiting on Lily'), two());
-  assert.deepEqual(texts(r), [['Question for you: are you using the Pixel at the moment?', true], ['May I delete the 24 folders?', true]]);
+  assert.deepEqual(texts(r), ['Question for you: are you using the Pixel at the moment?', 'May I delete the 24 folders?']);
   // Asked again in the same words it is one question.
   assert.equal(classifyStop(stop(FOLDERS), two()).asks.length, 2);
-  // Either line speaks for all of them.
+  // One line speaks for all of them.
   assert.equal(classifyStop(stop('Gone.\n\nSettled: both\nStatus: waiting on Lily'), two()).asks, undefined);
 });
 
@@ -359,9 +433,9 @@ test('one settled and one that can wait: the second stays open', () => {
   for (const lines of ['Settled: the Pixel\nCan wait: may I delete the 24 folders?', 'Can wait: may I delete the 24 folders?\nSettled: the Pixel']) {
     const m = `It was our script.\n\n${lines}\nStatus: waiting on CI`;
     const r = classifyStop(stop(m), two());
-    assert.deepEqual([r.state, r.ask], ['waiting', 'may I delete the 24 folders?'], lines);
+    assert.deepEqual([r.state, r.asks.length, r.ask], ['needs-you', 1, 'may I delete the 24 folders?'], lines);
     const later = classifyStop(stop('CI is green.\n\nStatus: done'), [...two(), said(m), stopped(), taskWake()]);
-    assert.deepEqual([later.state, later.reason, later.detail], ['needs-you', 'raised', 'may I delete the 24 folders?'], lines);
+    assert.deepEqual([later.state, later.reason, later.detail], ['needs-you', 'stop', 'may I delete the 24 folders?'], lines);
   }
 });
 
@@ -370,25 +444,22 @@ test('"Settled: nothing" and "Can wait: none" say nothing', () => {
   assert.equal(mark('All merged.\n\nCan wait: none\nStatus: done', [human()]), 'done/declared');
 });
 
-test('a question above "waiting on your answer" holds the session up', () => {
+test('a question above "waiting on your answer" is marked, also when it stands elsewhere in the reply', () => {
   for (const on of ['your answer', 'you', 'your go, then I merge', 'your answer to the request on your phone']) {
     const m = `Should I push to main?\n\nStatus: waiting on ${on}`;
     const r = classifyStop(stop(m, task), [human()]);
     assert.deepEqual([r.state, r.reason, r.detail], ['needs-you', 'raised', 'Should I push to main?'], on);
     assert.equal(mark('CI is green.\n\nStatus: waiting on Lily', [human(), said(m), stopped(), taskWake()], task), 'needs-you/stop', on);
   }
-  // Said in another tab (f0edbf17, 22b039c2, 2026-12-26), or no question at all: a wait like any other.
-  for (const m of ["Is the blue fine?\n\nStatus: waiting on your answer about the livery design, in LookMac's tab", 'Is it faster?\n\nStatus: waiting on your suspension drive, in the other tab',
-    'The request is out.\n\nStatus: waiting on your answer']) assert.equal(mark(m, [human()], task), 'waiting/background', m);
 });
 
-test('past what the hook reads, a newer question that holds nothing up does not replace the one that does', () => {
-  const held = { text: 'May I delete the 24 folders?', holds: true };
-  const opts = { declares: true, openAsk: true, ask: held.text, asks: [held] };
+test('past what the hook reads, a newer question joins the older one', () => {
+  const old = { text: 'May I delete the 24 folders?', holds: true };
+  const opts = { declares: true, openAsk: true, ask: old.text, asks: [old] };
   const turn = [said('Keep the soft version? I recommend yes.\n\nStatus: waiting on the tests'), stopped(), taskWake()];
   const r = classifyStop(stop('Tests pass.\n\nStatus: waiting on CI'), turn, opts);
-  assert.deepEqual([r.state, r.detail], ['needs-you', held.text]);
-  assert.deepEqual(texts(r), [[held.text, true], ['Keep the soft version? I recommend yes.', false]]);
+  assert.deepEqual([r.state, r.detail], ['needs-you', 'Keep the soft version? I recommend yes.']);
+  assert.deepEqual(texts(r), [old.text, 'Keep the soft version? I recommend yes.']);
 });
 
 test('an unreadable transcript does not close a question', () => {
