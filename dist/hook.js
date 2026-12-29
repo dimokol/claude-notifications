@@ -757,6 +757,27 @@ var require_process_tree = __commonJS({
   }
 });
 
+// lib/claude-pid.js
+var require_claude_pid = __commonJS({
+  "lib/claude-pid.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var path2 = require("path");
+    var isClaude = (name) => /(^|[/\\])claude(\.exe)?$/i.test(name || "");
+    function findClaudePid2(chain, configDir, sessionId) {
+      const marked = chain.map(({ pid }) => {
+        try {
+          return { pid, marker: JSON.parse(fs2.readFileSync(path2.join(configDir, "sessions", `${pid}.json`), "utf8")) };
+        } catch (_) {
+          return null;
+        }
+      }).filter(Boolean);
+      const node = marked.find(({ marker }) => marker.sessionId === sessionId) || chain.find(({ name }) => isClaude(name)) || marked[0];
+      return node ? node.pid : 0;
+    }
+    module2.exports = { findClaudePid: findClaudePid2 };
+  }
+});
+
 // lib/code-build.js
 var require_code_build = __commonJS({
   "lib/code-build.js"(exports2, module2) {
@@ -1819,16 +1840,19 @@ var require_peer_status = __commonJS({
         return e.code === "EPERM";
       }
     }
-    function openTitles() {
+    function configDirs() {
       const home = os2.homedir();
-      const titles = [];
       let dirs = [];
       try {
         dirs = fs2.readdirSync(home).filter((n) => /^\.claude(-|$)/.test(n)).map((n) => path2.join(home, n));
       } catch (_) {
       }
       if (process.env.CLAUDE_CONFIG_DIR) dirs.push(process.env.CLAUDE_CONFIG_DIR);
-      for (const dir of dirs) {
+      return dirs;
+    }
+    function openTitles() {
+      const titles = [];
+      for (const dir of configDirs()) {
         let files;
         try {
           files = fs2.readdirSync(path2.join(dir, "sessions"));
@@ -1846,18 +1870,28 @@ var require_peer_status = __commonJS({
       }
       return titles;
     }
-    function chatCli() {
-      const root = process.env.AGENT_CHAT_STATE_ROOT || path2.join(os2.homedir(), ".local", "state", "agent-chat");
-      const release = path2.join(root, "release-root");
-      if (!fs2.existsSync(path2.join(release, "current.json"))) return "";
-      const id = JSON.parse(fs2.readFileSync(path2.join(release, "current.json"), "utf8")).current.id;
-      return path2.join(release, "releases", id, "chat-cli.mjs");
+    function stateRootInSettings() {
+      for (const dir of configDirs()) {
+        try {
+          const { AGENT_CHAT_STATE_ROOT: root } = JSON.parse(fs2.readFileSync(path2.join(dir, "settings.json"), "utf8")).env;
+          if (root) return root;
+        } catch (_) {
+        }
+      }
+      return "";
+    }
+    function chatPaths(windows = process.platform === "win32") {
+      const home = os2.homedir();
+      const state = process.env.AGENT_CHAT_STATE_ROOT || stateRootInSettings() || path2.join(home, ".local", "state", "agent-chat");
+      const program = windows ? path2.join(process.env.LOCALAPPDATA || path2.join(home, "AppData", "Local"), "agent-chat") : state;
+      return { state, release: path2.join(program, "release-root") };
     }
     async function ask(name) {
-      const cli = chatCli();
-      if (!cli) return "[]";
-      const args = [cli, "owner", name, "--json"];
-      const opts = { timeout: 3e3, windowsHide: true, encoding: "utf8", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
+      const { state, release } = chatPaths();
+      if (!fs2.existsSync(path2.join(release, "current.json"))) return fs2.existsSync(state) ? "" : "[]";
+      const { id } = JSON.parse(fs2.readFileSync(path2.join(release, "current.json"), "utf8")).current;
+      const args = [path2.join(release, "releases", id, "chat-cli.mjs"), "owner", name, "--json"];
+      const opts = { timeout: 3e3, windowsHide: true, encoding: "utf8", env: { ...process.env, AGENT_CHAT_STATE_ROOT: state, ELECTRON_RUN_AS_NODE: "1" } };
       return new Promise((resolve) => execFile2(process.execPath, args, opts, (err, stdout) => resolve(err ? "" : stdout)));
     }
     async function holders(name, run) {
@@ -1891,7 +1925,7 @@ var require_peer_status = __commonJS({
       }
       return { open, answered };
     }
-    module2.exports = { allGone: allGone2, openPeersIn: openPeersIn2, alive };
+    module2.exports = { allGone: allGone2, chatPaths, openPeersIn: openPeersIn2, alive };
   }
 });
 
@@ -2222,6 +2256,7 @@ var { shouldNotify: checkShouldNotify } = require_stage_dedup();
 var { buildClickMarkerPayload } = require_click_marker();
 var { readAiTitle } = require_transcript_title();
 var { snapshot: processSnapshot, walkUp } = require_process_tree();
+var { findClaudePid } = require_claude_pid();
 var { schemeForBinaryName, classifyBuild, detectSessionHost } = require_code_build();
 var { classifyHookInput, extractQuestionText } = require_hook_input();
 var { readTerminalNamesCache, lookupCustomName } = require_terminal_names();
@@ -2334,13 +2369,6 @@ function buildHiddenPsArgv(tmpScript) {
 }
 function xmlEsc(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
-}
-function findClaudePid(chain, configDir) {
-  for (const node of chain) {
-    if (fs.existsSync(path.join(configDir, "sessions", `${node.pid}.json`))) return node.pid;
-  }
-  const named = chain.find((n) => n.name && n.name.toLowerCase().replace(/^.*[/\\]/, "") === "claude");
-  return named ? named.pid : 0;
 }
 (async () => {
   if (shouldSkipForHost(process.env)) process.exit(0);
@@ -2458,7 +2486,7 @@ function findClaudePid(chain, configDir) {
       ...next,
       cwd,
       configDir,
-      claudePid: findClaudePid(chain, configDir),
+      claudePid: findClaudePid(chain, configDir, sessionId),
       shellPid,
       transcriptPath
     }, { now: hookStartedAt });
@@ -2646,7 +2674,7 @@ ${WIN_SOUND_EXIT}`;
     if (tnBinary) {
       try {
         const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
-        const hostApp = foreignHostApp(chain, findClaudePid(chain, configDir));
+        const hostApp = foreignHostApp(chain, findClaudePid(chain, configDir, sessionId));
         let executeCmd;
         if (hostApp) {
           executeCmd = `/usr/bin/open -a ${shEsc(hostApp)}`;

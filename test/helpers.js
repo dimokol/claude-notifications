@@ -14,6 +14,10 @@ const path = require('path');
 const sandboxHome = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-test-home-'));
 process.env.HOME = sandboxHome;
 process.env.USERPROFILE = sandboxHome;
+process.env.LOCALAPPDATA = path.join(sandboxHome, 'AppData', 'Local');
+// What a session on the developer's machine sets for its own profile and agent-chat.
+delete process.env.CLAUDE_CONFIG_DIR;
+delete process.env.AGENT_CHAT_STATE_ROOT;
 
 const { getStateDir } = require('../lib/state-paths');
 module.exports = { stateDir: getStateDir, sandboxHome };

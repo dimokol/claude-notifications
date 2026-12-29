@@ -62,7 +62,8 @@ test('an unpushed commit is open only for a session that committed there', async
 });
 
 // A command with the time it ran: `ago` ms before now, for `took` ms. Worktrees in these tests are made now.
-const ranBash = (command, cwd, ago = 1000, took = 60000) => {
+// It started half a minute ago: on a busy machine git alone can take seconds.
+const ranBash = (command, cwd, ago = 30000, took = 60000) => {
   const id = 'u' + (++n);
   const at = (ms) => new Date(Date.now() - ago + ms).toISOString();
   return [{ ...use('Bash', { command }, id), cwd, timestamp: at(0) },
