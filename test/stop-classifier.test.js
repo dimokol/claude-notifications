@@ -23,6 +23,14 @@ test('parseStatus: the three lines, plain or in markdown', () => {
   assert.equal(parseStatus('x\n**Status: waiting on Lily\u2019s review**').what, 'Lily\u2019s review');
 });
 
+test('parseStatus: a remark in brackets behind the status is fine', () => {
+  // 18 of the 19 lines the hook couldn't read, 25 to 28 December. They were marked by luck: no status is a doubt.
+  for (const l of ['Status: needs you (plug in the Mac)', "Status: needs you (the morning page, when you're up)", '**Status: needs you** (front A or front B)', 'Status: needs you (A (the red one) or B).']) assert.equal(parseStatus(`Built.\n\n${l}`).status, 'needs-you', l);
+  for (const l of ['Status: done (all three merged)', '**Status: done (all three merged).**']) assert.equal(mark(`Merged.\n\n${l}`), 'done/declared', l);
+  assert.equal(parseStatus('x\nStatus: waiting on CI (about 5 minutes)').what, 'CI (about 5 minutes)');
+  for (const l of ['Status: done (mostly), check it', 'Status: done (']) assert.equal(parseStatus(`x\n${l}`).status, '', l);
+});
+
 test('parseStatus: a trailing Tip block does not hide the line', () => {
   assert.equal(parseStatus('Done.\n\nStatus: done\n\n---\n**Tip:** say the goal first.').status, 'done');
 });

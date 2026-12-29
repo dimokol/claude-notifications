@@ -1302,7 +1302,7 @@ var require_host_optout = __commonJS({
 var require_declared_status = __commonJS({
   "lib/declared-status.js"(exports2, module2) {
     var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
-    var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))[\s*_`.]*$/i;
+    var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))(?:[\s*_`]*\(.*\))?[\s*_`.]*$/i;
     var EARLIER_QUESTION = /^[\s*_`]*(settled|can wait)[*_]*:[\s*_`]*(\S.*?)[\s*_`]*$/i;
     var NO_QUESTION = /^((none|nothing|n\/a|not)\b|no([,.]|$)|<)/i;
     var FENCE = /^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
@@ -1375,14 +1375,14 @@ var require_declared_status = __commonJS({
       const before = [...line.slice(0, at).matchAll(/[.!][*_)"'`\u201d]*\s+/g)].pop();
       return before ? line.slice(before.index + before[0].length) : line;
     }
-    module2.exports = { parseStatus, leftForHim, askedHere, questionPart, ASKS };
+    module2.exports = { parseStatus, leftForHim, askedHere, questionPart, ASKS, ASKED_ELSEWHERE };
   }
 });
 
 // lib/stop-classifier.js
 var require_stop_classifier = __commonJS({
   "lib/stop-classifier.js"(exports2, module2) {
-    var { parseStatus, leftForHim, askedHere, questionPart, ASKS } = require_declared_status();
+    var { parseStatus, leftForHim, askedHere, questionPart, ASKS, ASKED_ELSEWHERE } = require_declared_status();
     var MAX_DETAIL = 120;
     var MAX_ASKS = 20;
     var AGENT_CHAT_POST = "mcp__agent-chat__post";
@@ -1594,7 +1594,7 @@ var require_stop_classifier = __commonJS({
         return needsHim(overruled ? "raised" : status || older.length > 0 ? "stop" : "undeclared", text, asks);
       }
       if (!status && declares) return needsHim("undeclared", firstLine(body), [question(firstLine(body))]);
-      const waiting = (reason, detail) => result("waiting", reason, detail);
+      const waiting = (reason, detail, more) => result("waiting", reason, detail, more);
       const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
       const crons = Array.isArray(p.session_crons) ? p.session_crons : [];
       if (tasks.length > 0 || crons.length > 0) {
@@ -1604,7 +1604,7 @@ var require_stop_classifier = __commonJS({
       if (status === "done") return result("done", "declared", firstLine(body));
       const mail = opts.mail || pendingMail2(turn);
       if (mail.length > 0) return waiting("peer", what || `reply from ${mail[mail.length - 1].to}`);
-      if (status === "waiting") return waiting("said", what);
+      if (status === "waiting") return waiting("said", what, ASKED_ELSEWHERE.test(what) && { elsewhere: true });
       return result("needs-you", "undeclared", firstLine(body));
     }
     module2.exports = { classifyStop: classifyStop2, savedAsks: savedAsks2, asksNow, pendingMail: pendingMail2, entryOrigin, MAX_DETAIL };
@@ -1810,6 +1810,42 @@ var require_peer_status = __commonJS({
     var { execFile: execFile2 } = require("child_process");
     var MAX_NAMES = 5;
     var NAME = /`([\w-]+)`|\b([A-Za-z][\w-]*\w)/g;
+    var QUOTED = /"([^"]+)"|\u201c([^\u201d]+)\u201d/g;
+    function alive(pid) {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (e) {
+        return e.code === "EPERM";
+      }
+    }
+    function openTitles() {
+      const home = os2.homedir();
+      const titles = [];
+      let dirs = [];
+      try {
+        dirs = fs2.readdirSync(home).filter((n) => /^\.claude(-|$)/.test(n)).map((n) => path2.join(home, n));
+      } catch (_) {
+      }
+      if (process.env.CLAUDE_CONFIG_DIR) dirs.push(process.env.CLAUDE_CONFIG_DIR);
+      for (const dir of dirs) {
+        let files;
+        try {
+          files = fs2.readdirSync(path2.join(dir, "sessions"));
+        } catch (_) {
+          continue;
+        }
+        for (const f of files) {
+          if (path2.extname(f) !== ".json") continue;
+          try {
+            const { pid, name } = JSON.parse(fs2.readFileSync(path2.join(dir, "sessions", f), "utf8"));
+            if (name && alive(pid)) titles.push(name);
+          } catch (_) {
+          }
+        }
+      }
+      return titles;
+    }
     function chatCli() {
       const root = process.env.AGENT_CHAT_STATE_ROOT || path2.join(os2.homedir(), ".local", "state", "agent-chat");
       const release = path2.join(root, "release-root");
@@ -1845,7 +1881,8 @@ var require_peer_status = __commonJS({
       for (const [, quoted, word] of String(text || "").matchAll(NAME)) {
         if (quoted || /[A-Z\d-]/.test(word)) names.add(quoted || word);
       }
-      const open = [];
+      const quotes = [...String(text || "").matchAll(QUOTED)].map((m) => (m[1] || m[2]).trim().toLowerCase());
+      const open = quotes.length > 0 ? [...new Set(openTitles())].filter((t) => quotes.includes(t.trim().toLowerCase())) : [];
       let answered = true;
       for (const name of [...names].slice(0, MAX_NAMES)) {
         const rows = await holders(name, run);
@@ -1854,7 +1891,7 @@ var require_peer_status = __commonJS({
       }
       return { open, answered };
     }
-    module2.exports = { allGone: allGone2, openPeersIn: openPeersIn2 };
+    module2.exports = { allGone: allGone2, openPeersIn: openPeersIn2, alive };
   }
 });
 
@@ -1865,18 +1902,10 @@ var require_stale_waits = __commonJS({
     var path2 = require("path");
     var { getAttentionDir, readAttentionState: readAttentionState2, writeAttentionState: writeAttentionState2 } = require_attention_state();
     var { logTransition: logTransition2 } = require_attention_log();
-    var { openPeersIn: openPeersIn2 } = require_peer_status();
+    var { openPeersIn: openPeersIn2, alive } = require_peer_status();
     var STALE_MS = 2 * 60 * 60 * 1e3;
     function staleAt2(now) {
       return new Date(now + STALE_MS).toISOString();
-    }
-    function alive(pid) {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (e) {
-        return e.code === "EPERM";
-      }
     }
     async function sweepStaleWaits({ now = Date.now(), isAlive = alive, openPeers = openPeersIn2 } = {}) {
       const raised = [];
@@ -1924,6 +1953,8 @@ var require_close_check = __commonJS({
     var { execFile: execFile2 } = require("child_process");
     var EDIT_TOOLS = /* @__PURE__ */ new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
     var PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/;
+    var LATE_MS = 2e3;
+    var NO_RESULT_MS = 10 * 60 * 1e3;
     var INTERESTING = /"(?:Edit|Write|MultiEdit|NotebookEdit)"|git[^\n]{0,80}\bcommit\b|worktree add|gh pr create|EnterWorktree|"tool_result"/;
     function run(cmd, args, timeout) {
       return new Promise((resolve) => {
@@ -1931,8 +1962,14 @@ var require_close_check = __commonJS({
       });
     }
     async function collect(transcriptPath, since = 0) {
-      const did = { files: /* @__PURE__ */ new Set(), commitDirs: /* @__PURE__ */ new Set(), worktreeCmds: [], prs: /* @__PURE__ */ new Set(), startedAt: since ? new Date(since).toISOString() : "" };
+      const did = { files: /* @__PURE__ */ new Set(), commitDirs: /* @__PURE__ */ new Set(), worktreeRuns: /* @__PURE__ */ new Map(), prs: /* @__PURE__ */ new Set(), startedAt: since ? new Date(since).toISOString() : "" };
       const prCalls = /* @__PURE__ */ new Set();
+      const running = /* @__PURE__ */ new Set();
+      const addsWorktree = (id, at) => {
+        if (!at || did.worktreeRuns.has(id)) return;
+        did.worktreeRuns.set(id, { from: at, to: at + NO_RESULT_MS });
+        running.add(id);
+      };
       let input;
       try {
         fs2.accessSync(transcriptPath, fs2.constants.R_OK);
@@ -1946,7 +1983,7 @@ var require_close_check = __commonJS({
           if (m) did.startedAt = m[1];
         }
         if (!INTERESTING.test(line)) continue;
-        if (line.includes('"tool_result"') && !line.includes('"tool_use"') && prCalls.size === 0) continue;
+        if (line.includes('"tool_result"') && !line.includes('"tool_use"') && prCalls.size === 0 && running.size === 0) continue;
         let e;
         try {
           e = JSON.parse(line);
@@ -1971,14 +2008,18 @@ var require_close_check = __commonJS({
                 if (path2.isAbsolute(d)) did.commitDirs.add(d);
               }
             }
-            if (/\bgit\b[^\n;&|]*\bworktree add\b/.test(cmd)) did.worktreeCmds.push(cmd);
+            if (/\bgit\b[^\n;&|]*\bworktree add\b/.test(cmd)) addsWorktree(b.id, Date.parse(e.timestamp));
             if (/\bgh pr create\b/.test(cmd)) prCalls.add(b.id);
           } else if (b.type === "tool_use" && b.name === "EnterWorktree") {
-            did.worktreeCmds.push(JSON.stringify(i));
+            addsWorktree(b.id, Date.parse(e.timestamp));
           } else if (b.type === "tool_result" && prCalls.has(b.tool_use_id)) {
             prCalls.delete(b.tool_use_id);
             const url = PR_URL.exec(JSON.stringify(b.content || ""));
             if (url && !b.is_error) did.prs.add(url[0]);
+          }
+          if (b.type === "tool_result" && running.has(b.tool_use_id) && e.timestamp) {
+            running.delete(b.tool_use_id);
+            did.worktreeRuns.get(b.tool_use_id).to = Date.parse(e.timestamp);
           }
         }
       }
@@ -2001,6 +2042,14 @@ var require_close_check = __commonJS({
         return fs2.realpathSync(p);
       } catch (_) {
         return p;
+      }
+    }
+    function worktreeMadeAt(dir) {
+      try {
+        const gitDir = /^gitdir: (.*)$/m.exec(fs2.readFileSync(path2.join(dir, ".git"), "utf8"))[1].trim();
+        return fs2.statSync(path2.join(path2.resolve(dir, gitDir), "commondir")).mtimeMs;
+      } catch (_) {
+        return 0;
       }
     }
     async function repoOf(dir, git) {
@@ -2046,16 +2095,17 @@ var require_close_check = __commonJS({
         const n = out ? out.split("\n").filter(Boolean).length : 0;
         if (n > 0) mine.push(`${n} unpushed commit${n > 1 ? "s" : ""} in ${path2.basename(root)}`);
       }
-      if (did.worktreeCmds.length > 0) {
+      if (did.worktreeRuns.size > 0) {
         const seen = /* @__PURE__ */ new Set();
+        const runs = [...did.worktreeRuns.values()];
         for (const root of /* @__PURE__ */ new Set([...byRepo.keys(), ...committed])) {
           const out = await runGit(["-C", root, "worktree", "list", "--porcelain"]);
           const paths = (out || "").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9));
           for (const p of paths.slice(1)) {
-            const name = path2.basename(p);
-            if (seen.has(p) || !did.worktreeCmds.some((c) => c.split(/[\s"'/\\]+/).includes(name))) continue;
+            if (seen.has(p)) continue;
             seen.add(p);
-            mine.push(`worktree ${name} still there`);
+            const madeAt = worktreeMadeAt(p);
+            if (runs.some((r) => r.from <= madeAt && madeAt <= r.to + LATE_MS)) mine.push(`worktree ${path2.basename(p)} still there`);
           }
         }
       }
@@ -2389,7 +2439,7 @@ function findClaudePid(chain, configDir) {
         next = { ...next, state: "needs-you", reason: "peer-gone", detail: `${mail[mail.length - 1].to} closed without answering` };
       }
       const promptAt = entries.length > 0 ? Date.parse(entries[0].timestamp) : 0;
-      if (next.reason === "said" && !(handedOff > promptAt)) {
+      if (next.reason === "said" && !next.elsewhere && !(handedOff > promptAt)) {
         next.staleAt = staleAt(hookStartedAt);
         const { open, answered } = await openPeersIn(next.detail);
         next.peers = open;

@@ -304,10 +304,11 @@ function findClaudePid(chain, configDir) {
         next = { ...next, state: 'needs-you', reason: 'peer-gone', detail: `${mail[mail.length - 1].to} closed without answering` };
       }
       // No task, cron or mail of its own can end this wait, so it doesn't stay
-      // quiet forever. Two exceptions: it names an agent-chat session that is
-      // still open, or a fresh tab took the work over and he hasn't written here since.
+      // quiet forever. Three exceptions: it names a session that is still open, he
+      // answers in another tab, or a fresh tab took the work over and he hasn't
+      // written here since.
       const promptAt = entries.length > 0 ? Date.parse(entries[0].timestamp) : 0;
-      if (next.reason === 'said' && !(handedOff > promptAt)) {
+      if (next.reason === 'said' && !next.elsewhere && !(handedOff > promptAt)) {
         next.staleAt = staleAt(hookStartedAt);
         const { open, answered } = await openPeersIn(next.detail);
         next.peers = open;

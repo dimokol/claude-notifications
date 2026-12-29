@@ -61,11 +61,37 @@ test('an unpushed commit is open only for a session that committed there', async
   assert.equal(await leftOpen(transcript(edit(path.join(dir, 'a.txt'))), noGh), null);
 });
 
-test('a worktree it added and left is open, someone else\'s is not', async () => {
+// A command with the time it ran: `ago` ms before now, for `took` ms. Worktrees in these tests are made now.
+const ranBash = (command, cwd, ago = 1000, took = 60000) => {
+  const id = 'u' + (++n);
+  const at = (ms) => new Date(Date.now() - ago + ms).toISOString();
+  return [{ ...use('Bash', { command }, id), cwd, timestamp: at(0) },
+    { type: 'user', timestamp: at(took), message: { content: [{ type: 'tool_result', tool_use_id: id, content: '' }] } }];
+};
+const HOUR = 3600e3;
+
+test('a worktree made while its command ran is open, also when a variable names it', async () => {
   const dir = repo();
   g(dir, 'worktree', 'add', '-q', '../proj-fix', '-b', 'fix');
-  assert.deepEqual(await leftOpen(transcript(edit(path.join(dir, 'a.txt')), bash('git worktree add ../proj-fix -b fix', dir)), noGh), { on: 'him', detail: 'worktree proj-fix still there' });
-  assert.equal(await leftOpen(transcript(edit(path.join(dir, 'a.txt')), bash('git worktree add ../proj-gone', dir)), noGh), null);
+  const left = { on: 'him', detail: 'worktree proj-fix still there' };
+  const mine = edit(path.join(dir, 'a.txt'));
+  assert.deepEqual(await leftOpen(transcript(mine, ...ranBash('git worktree add ../proj-fix -b fix', dir)), noGh), left);
+  assert.deepEqual(await leftOpen(transcript(mine, ...ranBash('git worktree add "$W" -b fix', dir)), noGh), left);
+  assert.deepEqual(await leftOpen(transcript(mine, ranBash('git worktree add ../proj-fix', dir)[0]), noGh), left, 'a command without a result yet');
+  g(dir, 'worktree', 'remove', '../proj-fix');
+  assert.equal(await leftOpen(transcript(mine, ...ranBash('git worktree add ../proj-fix -b fix', dir)), noGh), null);
+});
+
+test('a worktree another session made is not its own, whatever its commands mention', async () => {
+  // 6ca8ee23, 2026-12-28 14:56: a done tab was marked for 17 worktrees. Its commands named
+  // the folders of other tabs, next to a "git worktree add" of a copy it had removed.
+  const dir = repo();
+  g(dir, 'worktree', 'add', '-q', '../wt-orders', '-b', 'orders');
+  const mine = edit(path.join(dir, 'a.txt'));
+  const cmd = `cd ${path.dirname(dir)}/wt-orders && git worktree add -q --detach /tmp/sync orders`;
+  assert.equal(await leftOpen(transcript(mine, ...ranBash(cmd, dir, 2 * HOUR)), noGh), null, 'made after its command ended');
+  assert.equal(await leftOpen(transcript(mine, ...ranBash(cmd, dir, -HOUR)), noGh), null, 'made before its command started');
+  assert.equal(await leftOpen(transcript(mine, ...ranBash('ls ../wt-orders', dir)), noGh), null, 'a command that adds no worktree');
 });
 
 test('its PR: merged is closed, under review is someone else\'s, green and open is his', async () => {

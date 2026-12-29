@@ -1,6 +1,8 @@
-require('./helpers');
+const { sandboxHome } = require('./helpers');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const { allGone, openPeersIn } = require('../lib/peer-status');
 
 const says = (rows) => async () => JSON.stringify(rows);
@@ -49,4 +51,24 @@ test('openPeersIn: a lookup that fails is not "nobody is open"', async () => {
   }
   const half = async (n) => (n === 'TsabukaMenu' ? '' : chat(n));
   assert.deepEqual(await openPeersIn('the screens (TsabukaMenu) and the Pixel (DriveList)', half), { open: ['DriveList'], answered: false });
+});
+
+test('openPeersIn: a quoted tab title counts while that tab is open', async () => {
+  // d9d51de6 and fa69cd12, 2026-12-28: marked "nothing can wake it" after two hours, with the
+  // coordinator's tab open. Claude Code keeps each open session's title in <config dir>/sessions.
+  const tab = (dir, pid, name) => {
+    fs.mkdirSync(path.join(sandboxHome, dir, 'sessions'), { recursive: true });
+    fs.writeFileSync(path.join(sandboxHome, dir, 'sessions', `${pid}.json`), JSON.stringify({ pid, name }));
+  };
+  tab('.claude-2', process.pid, 'Acme build coordinator');
+  tab('.claude', 99999999, 'Old lane');
+  fs.writeFileSync(path.join(sandboxHome, '.claude', 'sessions', 'half.json'), '{"pid":');
+  const open = { open: ['Acme build coordinator'], answered: true };
+  assert.deepEqual(await openPeersIn('the "Acme build coordinator" tab (commit, push and Lily\'s re-review)', chat), open);
+  assert.deepEqual(await openPeersIn('the \u201cacme build coordinator\u201d tab to say your meeting is over', chat), open);
+  assert.deepEqual(await openPeersIn('the "Acme build coordinator" tab', async () => ''), { ...open, answered: false }, 'agent-chat is down, the tab is still open');
+  const none = { open: [], answered: true };
+  assert.deepEqual(await openPeersIn('the "Old lane" tab', chat), none, 'its process is gone');
+  assert.deepEqual(await openPeersIn('the review of "Take me there"', chat), none);
+  assert.deepEqual(await openPeersIn("Lily's review", chat), none);
 });

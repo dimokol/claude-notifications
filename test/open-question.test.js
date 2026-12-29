@@ -40,9 +40,9 @@ function session(id) {
       add({ type: 'user', origin: { kind }, message: { role: 'user', content: text } });
       return out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
     },
-    reply(text) {
+    reply(text, tasks = [{ description: 'tests' }]) {
       add({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
-      run('hook.js', { hook_event_name: 'Stop', last_assistant_message: text, background_tasks: [{ description: 'tests' }], session_crons: [] });
+      run('hook.js', { hook_event_name: 'Stop', last_assistant_message: text, background_tasks: tasks, session_crons: [] });
       add({ type: 'system', subtype: 'stop_hook_summary' });
       return readAttentionState(id);
     },
@@ -359,4 +359,22 @@ test('the check copes with a missing folder, a missing transcript and sessions w
   s.says('Settled: the push');
   assert.deepEqual(check(), []);
   assert.equal(readAttentionState('ow-7').openAsk, true);
+});
+
+test('a wait for his answer in another tab gets no two-hour limit, other waits keep it', () => {
+  // d9d51de6, 0ca69567 (twice) and f0edbf17, 26 to 28 December: "nothing can wake it", and the
+  // tab that asked him was open, with a mark of its own.
+  const limit = (id, on) => {
+    const s = session(id);
+    s.prompt('go');
+    const { state, reason, staleAt } = s.reply(`It's ready.\n\nStatus: waiting on ${on}`, []);
+    assert.equal(`${state}/${reason}`, 'waiting/said');
+    return !!staleAt;
+  };
+  assert.equal(limit('ol-1', 'your pick in the "Acme build coordinator" tab'), false);
+  assert.equal(limit('ol-2', "your answers to questions 20, 23, 24 and 27 in LookMac's tab"), false);
+  assert.equal(limit('ol-3', "your answer about the livery design, in LookMac's tab"), false);
+  assert.equal(limit('ol-4', "the front lamp's first pictures from the new session, the measurements behind them, and the lead's second look; your pick goes in LookMac's tab"), false);
+  assert.equal(limit('ol-5', "Lily's review"), true);
+  assert.equal(limit('ol-6', 'the review in the "Closed" tab'), true);
 });

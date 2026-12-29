@@ -480,7 +480,7 @@ var require_host_optout = __commonJS({
 var require_declared_status = __commonJS({
   "lib/declared-status.js"(exports2, module2) {
     var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
-    var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))[\s*_`.]*$/i;
+    var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))(?:[\s*_`]*\(.*\))?[\s*_`.]*$/i;
     var EARLIER_QUESTION = /^[\s*_`]*(settled|can wait)[*_]*:[\s*_`]*(\S.*?)[\s*_`]*$/i;
     var NO_QUESTION = /^((none|nothing|n\/a|not)\b|no([,.]|$)|<)/i;
     var FENCE = /^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
@@ -553,14 +553,14 @@ var require_declared_status = __commonJS({
       const before = [...line.slice(0, at).matchAll(/[.!][*_)"'`\u201d]*\s+/g)].pop();
       return before ? line.slice(before.index + before[0].length) : line;
     }
-    module2.exports = { parseStatus, leftForHim, askedHere, questionPart, ASKS };
+    module2.exports = { parseStatus, leftForHim, askedHere, questionPart, ASKS, ASKED_ELSEWHERE };
   }
 });
 
 // lib/stop-classifier.js
 var require_stop_classifier = __commonJS({
   "lib/stop-classifier.js"(exports2, module2) {
-    var { parseStatus, leftForHim, askedHere, questionPart, ASKS } = require_declared_status();
+    var { parseStatus, leftForHim, askedHere, questionPart, ASKS, ASKED_ELSEWHERE } = require_declared_status();
     var MAX_DETAIL = 120;
     var MAX_ASKS = 20;
     var AGENT_CHAT_POST = "mcp__agent-chat__post";
@@ -772,7 +772,7 @@ var require_stop_classifier = __commonJS({
         return needsHim(overruled ? "raised" : status || older.length > 0 ? "stop" : "undeclared", text, asks);
       }
       if (!status && declares) return needsHim("undeclared", firstLine(body), [question(firstLine(body))]);
-      const waiting = (reason, detail) => result("waiting", reason, detail);
+      const waiting = (reason, detail, more) => result("waiting", reason, detail, more);
       const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
       const crons = Array.isArray(p.session_crons) ? p.session_crons : [];
       if (tasks.length > 0 || crons.length > 0) {
@@ -782,7 +782,7 @@ var require_stop_classifier = __commonJS({
       if (status === "done") return result("done", "declared", firstLine(body));
       const mail = opts.mail || pendingMail(turn);
       if (mail.length > 0) return waiting("peer", what || `reply from ${mail[mail.length - 1].to}`);
-      if (status === "waiting") return waiting("said", what);
+      if (status === "waiting") return waiting("said", what, ASKED_ELSEWHERE.test(what) && { elsewhere: true });
       return result("needs-you", "undeclared", firstLine(body));
     }
     module2.exports = { classifyStop, savedAsks, asksNow: asksNow2, pendingMail, entryOrigin, MAX_DETAIL };
