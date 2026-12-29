@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.14.0] - 2026-12-29
+
+For sessions that end their replies with a `Status:` line.
+
+### Added
+- **`Status: needs you: <what>`**, like `waiting on <what>`. The notification shows what the session needs, for example "plug in the Mac". Without it the notification shows the question in the reply, or the reply's first line when there is no question, which is often about something else. `Status: needs you` alone still works.
+
 ## [3.13.1] - 2026-12-29
 
 For sessions that end their replies with a `Status:` line.
