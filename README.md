@@ -25,7 +25,7 @@ Works on **macOS**, **Windows**, and **Linux**, across multiple VS Code windows 
 
    If you ever need to re-run setup: `Ctrl/Cmd+Shift+P` → **"Claude Notifications: Set Up Claude Code Hooks"**.
 
-## What's New in v3.14.0
+## What's New in v3.14.1
 
 - **Let the session say it.** Add this to your `CLAUDE.md`. Each finished reply then states its status, and the notification follows that line instead of a guess from the wording:
   ```

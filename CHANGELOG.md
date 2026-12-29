@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.14.1] - 2026-12-29
+
+For sessions that end their replies with a `Status:` line, on Windows.
+
+### Fixed
+- **The status line could say "needs you" while the tab was waiting.** A session that dies leaves its file behind, and Windows can give its process number to the shell that runs the hook. The hook then took that shell for Claude. A file now counts only when it carries this session's id.
+- **A tab waiting on another open tab turned to "needs you" after two hours.** The hook looked for agent-chat in the wrong folder on Windows, so every session counted as closed. If agent-chat is on the machine but can't be found, the wait now gets two more hours instead of the mark.
+
 ## [3.14.0] - 2026-12-29
 
 For sessions that end their replies with a `Status:` line.
