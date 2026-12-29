@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { allGone, openPeersIn } = require('../lib/peer-status');
+const { allGone, chatPaths, openPeersIn } = require('../lib/peer-status');
 
 const says = (rows) => async () => JSON.stringify(rows);
 
@@ -71,4 +71,31 @@ test('openPeersIn: a quoted tab title counts while that tab is open', async () =
   assert.deepEqual(await openPeersIn('the "Old lane" tab', chat), none, 'its process is gone');
   assert.deepEqual(await openPeersIn('the review of "Take me there"', chat), none);
   assert.deepEqual(await openPeersIn("Lily's review", chat), none);
+});
+
+test('agent-chat is found where its installer puts it, on Windows too', async () => {
+  // 499dcb3a, 2026-12-29 03:51, Windows: "still waiting on PCDesk's tests of the joined build,
+  // nothing can wake it", with PCDesk open. The program is in %LOCALAPPDATA% there, the state on
+  // another drive, and only Claude's settings say which.
+  const write = (file, text) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  const state = path.join(sandboxHome, 'other-drive', 'state');
+  const settings = path.join(sandboxHome, '.claude-dimo', 'settings.json');
+  write(settings, JSON.stringify({ env: { AGENT_CHAT_STATE_ROOT: state } }));
+  assert.deepEqual(chatPaths(true), { state, release: path.join(sandboxHome, 'AppData', 'Local', 'agent-chat', 'release-root') });
+  assert.deepEqual(chatPaths(false), { state, release: path.join(state, 'release-root') });
+  // A stand-in for the CLI: it knows PCDesk, and only with the right state folder.
+  const { release } = chatPaths();
+  write(path.join(release, 'current.json'), JSON.stringify({ current: { id: 'r1' } }));
+  write(path.join(release, 'releases', 'r1', 'chat-cli.mjs'), `const ok = process.env.AGENT_CHAT_STATE_ROOT === ${JSON.stringify(state)} && process.argv[3] === 'PCDesk'
+console.log(JSON.stringify(ok ? [{ status: 'joined' }] : []))`);
+  try {
+    assert.deepEqual(await openPeersIn("PCDesk's tests of the joined build"), { open: ['PCDesk'], answered: true });
+    fs.rmSync(release, { recursive: true });
+    fs.mkdirSync(state, { recursive: true });
+    assert.deepEqual(await openPeersIn('PCDesk'), { open: [], answered: false }, 'it is here, its program was not found');
+  } finally {
+    fs.rmSync(state, { recursive: true, force: true });
+    fs.rmSync(settings);
+  }
+  assert.equal(chatPaths(true).state, path.join(sandboxHome, '.local', 'state', 'agent-chat'), 'nothing set: the default');
 });

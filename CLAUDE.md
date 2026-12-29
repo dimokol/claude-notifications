@@ -36,11 +36,12 @@ repo root
 │   ├── signals.js            # Signal-file parsing + atomic claim marker (`O_EXCL`, sessionId:stageId tags).
 │   ├── state-paths.js        # ~/.claude/focus-state/<sha1(workspace).slice(0,12)>/ path derivation (lazy root for test sandboxing).
 │   ├── mac-code-cli.js       # Resolve the current macOS editor's CLI and persist per-workspace host metadata for banner clicks.
+│   ├── claude-pid.js         # Which process in the hook's ancestor chain is Claude: by this session's marker, then by name. A dead session's marker can carry the number of the hook's own shell.
 │   ├── mac-host-app.js       # Which .app hosts the session (from the PID chain); non-editor hosts get an `open -a` banner click instead of the workspace.
 │   ├── settled-while-working.js # Takes the mark off a working tab once its session writes "Settled:".
 │   ├── close-check.js        # After a close phrase: did the session leave edits, commits, worktrees or PRs open?
 │   ├── attention-log.js      # Appends a line to ~/.claude-shared/session-attention/log.jsonl per tab-mark change (2 MB rotation). Audit: scripts/attention-audit.js.
-│   ├── peer-status.js        # Which sessions are still open: the peers with unanswered mail, and those a "waiting on" line names, by chat name (agent-chat's CLI) or by tab title in quotes (Claude Code's session files).
+│   ├── peer-status.js        # Which sessions are still open: the peers with unanswered mail, and those a "waiting on" line names, by chat name (agent-chat's CLI, on Windows under %LOCALAPPDATA%) or by tab title in quotes (Claude Code's session files).
 │   ├── handoff.js            # Did a fresh session confirm it took this one's work over? (~/.claude-shared/state/handoffs/acks)
 │   ├── hook-input.js         # Pure hook-stdin classification: notification_type semantics + AskUserQuestion question extraction.
 │   ├── terminal-names.js     # User-renamed-tab detection + pid→name cache (extension writes, hook.js reads for banner labels).

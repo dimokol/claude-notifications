@@ -34,6 +34,7 @@ const { shouldNotify: checkShouldNotify } = require('./lib/stage-dedup');
 const { buildClickMarkerPayload } = require('./lib/click-marker');
 const { readAiTitle } = require('./lib/transcript-title');
 const { snapshot: processSnapshot, walkUp } = require('./lib/process-tree');
+const { findClaudePid } = require('./lib/claude-pid');
 const { schemeForBinaryName, classifyBuild, detectSessionHost } = require('./lib/code-build');
 const { classifyHookInput, extractQuestionText } = require('./lib/hook-input');
 const { readTerminalNamesCache, lookupCustomName } = require('./lib/terminal-names');
@@ -139,17 +140,6 @@ function xmlEsc(s) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
-}
-
-// The Claude process in our ancestor chain: the one whose session marker
-// (<configDir>/sessions/<pid>.json) exists, else the first node named claude.
-// Terminal Resume joins on it to read the live marker status.
-function findClaudePid(chain, configDir) {
-  for (const node of chain) {
-    if (fs.existsSync(path.join(configDir, 'sessions', `${node.pid}.json`))) return node.pid;
-  }
-  const named = chain.find(n => n.name && n.name.toLowerCase().replace(/^.*[/\\]/, '') === 'claude');
-  return named ? named.pid : 0;
 }
 
 (async () => {
@@ -331,7 +321,7 @@ function findClaudePid(chain, configDir) {
       ...next,
       cwd,
       configDir,
-      claudePid: findClaudePid(chain, configDir),
+      claudePid: findClaudePid(chain, configDir, sessionId),
       shellPid,
       transcriptPath
     }, { now: hookStartedAt });
@@ -595,7 +585,7 @@ function findClaudePid(chain, configDir) {
       // would cwd/name-match one of ITS terminals in the same project and
       // switch to it for a session that doesn't live there.
       const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-      const hostApp = foreignHostApp(chain, findClaudePid(chain, configDir));
+      const hostApp = foreignHostApp(chain, findClaudePid(chain, configDir, sessionId));
       let executeCmd;
       if (hostApp) {
         executeCmd = `/usr/bin/open -a ${shEsc(hostApp)}`;

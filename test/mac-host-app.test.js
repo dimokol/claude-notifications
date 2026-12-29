@@ -39,6 +39,9 @@ const fakeFs = (dirs) => ({
 });
 const codeFs = fakeFs([`${VSCODE}/Contents/Resources/app/bin`]);
 
+// path.join writes these .app paths with backslashes on Windows, where no app bundle exists.
+const MAC_PATHS = { skip: process.platform === 'win32' };
+
 test('appBundleFromExecPath takes the outermost bundle', () => {
   assert.strictEqual(appBundleFromExecPath(`${ITERM}/Contents/MacOS/iTerm2`), ITERM);
   assert.strictEqual(appBundleFromExecPath(vscodeChain[3].name), VSCODE);
@@ -77,7 +80,7 @@ test('findHostAppBundle returns empty when no ancestor is bundled (tmux/SSH)', (
   assert.strictEqual(findHostAppBundle(null, 0), '');
 });
 
-test('isCodeFamilyBundle checks for the Resources/app/bin CLI dir', () => {
+test('isCodeFamilyBundle checks for the Resources/app/bin CLI dir', MAC_PATHS, () => {
   assert.strictEqual(isCodeFamilyBundle(VSCODE, codeFs), true);
   assert.strictEqual(isCodeFamilyBundle(ITERM, codeFs), false);
   assert.strictEqual(isCodeFamilyBundle('', codeFs), false);
@@ -87,7 +90,7 @@ test('foreignHostApp returns the terminal app for an iTerm session', () => {
   assert.strictEqual(foreignHostApp(itermChain, 700, codeFs), ITERM);
 });
 
-test('foreignHostApp keeps the editor path for a VS Code session', () => {
+test('foreignHostApp keeps the editor path for a VS Code session', MAC_PATHS, () => {
   assert.strictEqual(foreignHostApp(vscodeChain, 700, codeFs), '');
 });
 
