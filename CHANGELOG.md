@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.13.1] - 2026-12-29
+
+For sessions that end their replies with a `Status:` line.
+
+### Fixed
+- **A finished tab could say "needs you" for a worktree of another session.** The check looked for folder names in the session's commands, and a command can name any folder. A worktree now counts as the session's own when git created it while one of its `git worktree add` commands ran. This also finds one whose path was in a shell variable.
+- **A wait on an open tab could turn to "needs you" after two hours.** A tab named by its title in quotes, as in `Status: waiting on the "Build lead" tab`, is now recognised while it's open. Before, only agent-chat names were.
+- **A wait for your answer in another tab has no two-hour limit any more.** The tab that asked you has its own mark.
+- **A remark in brackets is part of the status line**: `Status: needs you (plug in the Mac)`, `Status: done (all three merged)`. The hook read these as a reply without a status, so "done" with a remark would have marked the tab.
+
 ## [3.13.0] - 2026-12-28
 
 For sessions that end their replies with a `Status:` line.
