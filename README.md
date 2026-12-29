@@ -25,17 +25,18 @@ Works on **macOS**, **Windows**, and **Linux**, across multiple VS Code windows 
 
    If you ever need to re-run setup: `Ctrl/Cmd+Shift+P` → **"Claude Notifications: Set Up Claude Code Hooks"**.
 
-## What's New in v3.13.1
+## What's New in v3.14.0
 
 - **Let the session say it.** Add this to your `CLAUDE.md`. Each finished reply then states its status, and the notification follows that line instead of a guess from the wording:
   ```
   - End every reply that finishes a turn with one last line, exactly one of:
-    `Status: needs you` (anything here waits for me to answer, approve or
-    test, also when you go on meanwhile), `Status: waiting on <what>`
-    (nothing here for me to do), `Status: done` (no work left here, tab can
-    close).
+    `Status: needs you: <what, in a few words>` (anything here waits for me
+    to answer, approve or test, also when you go on meanwhile),
+    `Status: waiting on <what>` (nothing here for me to do), `Status: done`
+    (no work left here, tab can close).
     Subagents don't carry it.
   ```
+- **New in 3.14: it can say what it needs.** `Status: needs you: plug in the Mac` puts "plug in the Mac" in the notification. `Status: needs you` alone still works.
 - **An unanswered question stays up.** A session that asked you something keeps needing you when a background task or another agent wakes it, until you reply. Since 3.12 it also ends when the session writes `Settled: <question>` on a line of its own, for example because you answered in another tab. Since 3.12.1 the mark goes while the session still works. The hook tells the session about this line when it matters, so you don't have to.
 - **New in 3.13: every open question marks the tab**, also when the session goes on without your answer and ends with `Status: waiting on <what>`.
 - **"Done" is checked.** A session that says it's done but has uncommitted edits, unpushed commits, a leftover worktree or an open PR of its own isn't marked done. Since 3.13.1 a worktree of another session no longer counts.

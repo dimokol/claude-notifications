@@ -31,6 +31,16 @@ test('parseStatus: a remark in brackets behind the status is fine', () => {
   for (const l of ['Status: done (mostly), check it', 'Status: done (']) assert.equal(parseStatus(`x\n${l}`).status, '', l);
 });
 
+test('parseStatus: "needs you" can say what for', () => {
+  const what = (l) => { const { status, what } = parseStatus(`Built.\n\n${l}`); return `${status}|${what}`; };
+  assert.equal(what('Status: needs you: plug in the Mac'), 'needs-you|plug in the Mac');
+  for (const l of ['**Status: needs you: plug in the Mac.**', '**Status: needs you**: plug in the Mac', '**Status: needs you:** plug in the Mac', 'status: Needs you:plug in the Mac']) assert.equal(what(l), 'needs-you|plug in the Mac', l);
+  assert.equal(what('Status: needs you: may I merge #31?'), 'needs-you|may I merge #31?');
+  assert.equal(what('Status: needs you: your pick (front A or front B)'), 'needs-you|your pick (front A or front B)');
+  for (const l of ['Status: needs you', 'Status: needs you:', 'Status: needs you: **']) assert.equal(what(l), 'needs-you|', l);
+  for (const l of ['Status: needs your go', 'Status: done: all merged']) assert.equal(what(l), '|', l);
+});
+
 test('parseStatus: a trailing Tip block does not hide the line', () => {
   assert.equal(parseStatus('Done.\n\nStatus: done\n\n---\n**Tip:** say the goal first.').status, 'done');
 });
@@ -53,6 +63,22 @@ test('needs you: marked, sticky, and its question is the detail', () => {
     { state: 'needs-you', reason: 'stop', detail: 'Should I push?', declares: true, openAsk: true, ask: 'Should I push?', asks: [{ text: 'Should I push?', holds: true }] });
   assert.equal(classifyStop(stop('Here is the page.\nMore.\n\nStatus: needs you'), []).detail, 'Here is the page.');
   assert.equal(mark('Your call.\n\nStatus: needs you', [], task), 'needs-you/stop', 'beats a running task');
+});
+
+test('needs you, with what for: that is what it shows, not the first line or the first question', () => {
+  // 2026-12-28: 106 of 448 "needs you" replies had no question, so they showed their first line.
+  const r = classifyStop(stop('The export works.\nAll 40 files are there.\n\nPlug in the Mac and say so here.\n\nStatus: needs you: plug in the Mac'), []);
+  assert.deepEqual(r, { state: 'needs-you', reason: 'stop', detail: 'plug in the Mac', declares: true, openAsk: true, ask: 'plug in the Mac', asks: [{ text: 'plug in the Mac', holds: true }] });
+  assert.equal(classifyStop(stop('1. Merge it? I recommend yes.\n2. Is the wording OK?\n\nStatus: needs you: your go to merge, and the wording'), []).ask, 'your go to merge, and the wording');
+  assert.equal(classifyStop(stop(`Ok.\n\nStatus: needs you: ${'x'.repeat(200)}`), []).detail.length, 120);
+});
+
+test('needs you, with what for: stays open over wake-ups, once, until it is settled', () => {
+  const turn = [human(), said('Built.\n\nStatus: needs you: plug in the Mac'), stopped(), taskWake()];
+  const again = classifyStop(stop('CI is green.\n\nStatus: waiting on CI', task), turn);
+  assert.equal(`${again.state}/${again.ask}`, 'needs-you/plug in the Mac');
+  assert.equal(classifyStop(stop('CI is green.\n\nStatus: needs you: plug in the Mac'), turn).asks.length, 1);
+  assert.equal(mark('Settled: plug in the Mac\nStatus: done', turn), 'done/declared');
 });
 
 test('waiting: the reason is what can wake it, the detail is what it said', () => {

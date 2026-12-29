@@ -1302,7 +1302,7 @@ var require_host_optout = __commonJS({
 var require_declared_status = __commonJS({
   "lib/declared-status.js"(exports2, module2) {
     var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
-    var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)|waiting (?:on|for) (.*[^\s*_`.])|(done))(?:[\s*_`]*\(.*\))?[\s*_`.]*$/i;
+    var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)(?:[*_`]*:(?:[\s*_`]*(.*[^\s*_`.:]))?)?|waiting (?:on|for) (.*[^\s*_`.])|(done))(?:[\s*_`]*\(.*\))?[\s*_`.]*$/i;
     var EARLIER_QUESTION = /^[\s*_`]*(settled|can wait)[*_]*:[\s*_`]*(\S.*?)[\s*_`]*$/i;
     var NO_QUESTION = /^((none|nothing|n\/a|not)\b|no([,.]|$)|<)/i;
     var FENCE = /^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
@@ -1321,7 +1321,7 @@ var require_declared_status = __commonJS({
       for (const text of [all, withoutTip(all)]) {
         const at = text.lastIndexOf("\n") + 1;
         const m = STATUS_LINE.exec(text.slice(at));
-        if (m) return { status: m[1] ? "needs-you" : m[3] ? "done" : "waiting", what: m[2] || "", ...earlierQuestions(withoutTip(text.slice(0, at).trimEnd())) };
+        if (m) return { status: m[1] ? "needs-you" : m[4] ? "done" : "waiting", what: m[2] || m[3] || "", ...earlierQuestions(withoutTip(text.slice(0, at).trimEnd())) };
       }
       return { status: "", what: "", ...declares ? earlierQuestions(withoutTip(all)) : { settled: "", canWait: "", body: withoutTip(all) } };
     }
@@ -1534,7 +1534,7 @@ var require_stop_classifier = __commonJS({
       return cap(questionPart(line, MAX_DETAIL));
     }
     function askIn(reply) {
-      return reply.status === "needs-you" ? askOf(reply.body) : askedHere(reply);
+      return reply.status === "needs-you" ? reply.what || askOf(reply.body) : askedHere(reply);
     }
     function question(text) {
       return { text, holds: true };
