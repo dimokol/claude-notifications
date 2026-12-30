@@ -13,12 +13,13 @@ const path = require('path');
 const { getStateDir } = require('./lib/state-paths');
 const { advanceOnPrompt } = require('./lib/stage-dedup');
 const { readAttentionState, writeAttentionState } = require('./lib/attention-state');
-const { logTransition, logSameQuestion } = require('./lib/attention-log');
+const { logTransition, logSameQuestion, sessionTitle } = require('./lib/attention-log');
 const { shouldSkipForHost } = require('./lib/host-optout');
 const { asksNow } = require('./lib/stop-classifier');
 const { readTurnEntries } = require('./lib/transcript-turn');
 const { sameQuestionElsewhere, sharedNote } = require('./lib/same-question');
 const { chatNameOf } = require('./lib/peer-status');
+const { isComplaint, saveCase } = require('./lib/mark-case');
 
 (() => {
   // A host that opts out of our notifications gets no stage bookkeeping
@@ -78,7 +79,11 @@ const { chatNameOf } = require('./lib/peer-status');
     transcriptPath
   }, { now: startedAt });
   if (res.written) {
-    logTransition({ sessionId, previous: res.previous, next, event: 'UserPromptSubmit', cwd, transcriptPath, now: startedAt });
+    logTransition({ sessionId, previous: res.previous, next, event: 'UserPromptSubmit', him: fromHim, cwd, transcriptPath, now: startedAt });
+  }
+  // A wrong mark he complains about is kept as a test for the next version.
+  if (fromHim && was && was.declares && isComplaint(input.prompt)) {
+    try { saveCase({ sessionId, said: input.prompt, was, title: sessionTitle(transcriptPath), cwd, transcriptPath, now: startedAt }); } catch (_) {}
   }
   const tell = (additionalContext) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
   const found = fromHim ? sameQuestionElsewhere(sessionId, was) : null;

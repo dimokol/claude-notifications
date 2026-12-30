@@ -11,15 +11,35 @@
 // <task-notification> for their tool-use id yet. In production the real
 // payload carries background_tasks, so waits on them are only estimated here.
 // Stops from before 2026-12-23 have no status line and show as undeclared.
+//
+//   node scripts/replay-attention.js --cases [DIR]
+//
+// Runs the cases saved when the user complained about a mark (lib/mark-case.js)
+// against this version. Ends with 1 when one that was judged is wrong. To judge one,
+// set "want" in its file to the mark that this reply should give: needs-you, waiting
+// or done. When the session's own status line was wrong, that is what the line says.
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { classifyStop } = require('../lib/stop-classifier');
+const { readCases, replayCase, getCasesDir } = require('../lib/mark-case');
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : fallback;
+}
+if (process.argv.includes('--cases')) {
+  const dir = arg('cases') || getCasesDir();
+  const one = (s, max) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const rows = readCases(dir).map(c => ({ ...c, ...replayCase(c) }));
+  for (const c of rows) {
+    console.log(`${c.result.padEnd(7)}  ${c.ts.slice(0, 16).replace('T', ' ')}  ${one(c.title, 40)}: was ${c.mark.state}/${c.mark.reason}, now ${c.now || '?'}, want ${c.want || '?'}`);
+    if (c.result !== 'right') console.log(`         he said: ${one(c.said, 140)}\n         ${c.file}`);
+  }
+  const count = (r) => rows.filter(c => c.result === r).length;
+  console.log(`${rows.length} cases in ${dir}: ${count('right')} right, ${count('wrong')} wrong, ${count('open')} not judged yet, ${count('by hand')} to check by hand`);
+  process.exit(count('wrong') > 0 ? 1 : 0);
 }
 const projectsDir = arg('projects', path.join(os.homedir(), '.claude-dimo', 'projects'));
 const limit = Number(arg('limit', 80));
