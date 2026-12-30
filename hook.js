@@ -300,7 +300,7 @@ function xmlEsc(s) {
       // written here since.
       const promptAt = entries.length > 0 ? Date.parse(entries[0].timestamp) : 0;
       if (next.reason === 'said' && !next.elsewhere && !(handedOff > promptAt)) {
-        next.staleAt = staleAt(hookStartedAt);
+        next.staleAt = staleAt(hookStartedAt, next.detail);
         const { open, answered } = await openPeersIn(next.detail);
         next.peers = open;
         // The sweep asks again. The log keeps a trace, to see how often this happens.

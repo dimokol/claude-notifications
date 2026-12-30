@@ -25,8 +25,9 @@ Works on **macOS**, **Windows**, and **Linux**, across multiple VS Code windows 
 
    If you ever need to re-run setup: `Ctrl/Cmd+Shift+P` → **"Claude Notifications: Set Up Claude Code Hooks"**.
 
-## What's New in v3.14.2
+## What's New in v3.15.0
 
+- **One answer for two tabs.** When two sessions ask you the same question, the one you answer is told which other tab waits with it, so it can pass your words on. Only for sessions that write the `Status:` line below.
 - **Notifications next to background work are back on time.** With a dev server or an agent running, a finished turn or a question could stay silent for a minute or longer.
 - **Let the session say it.** Add this to your `CLAUDE.md`. Each finished reply then states its status, and the notification follows that line instead of a guess from the wording:
   ```

@@ -1324,6 +1324,7 @@ var require_declared_status = __commonJS({
   "lib/declared-status.js"(exports2, module2) {
     var TIP_BLOCK = /\n\s*-{3,}\s*\n\s*[*_]*tip:?[*_]*:?\s[\s\S]*$/i;
     var STATUS_LINE = /^[\s*_`]*status:[\s*_`]*(?:(needs you)(?:[*_`]*:(?:[\s*_`]*(.*[^\s*_`.:]))?)?|waiting (?:on|for) (.*[^\s*_`.])|(done))(?:[\s*_`]*\(.*\))?[\s*_`.]*$/i;
+    var ONLY_CLOSING = /^(?:your )?(?:ok|okay) to close (?:this|the|my) (?:tab|session)$/i;
     var EARLIER_QUESTION = /^[\s*_`]*(settled|can wait)[*_]*:[\s*_`]*(\S.*?)[\s*_`]*$/i;
     var NO_QUESTION = /^((none|nothing|n\/a|not)\b|no([,.]|$)|<)/i;
     var FENCE = /^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
@@ -1343,6 +1344,7 @@ var require_declared_status = __commonJS({
       for (const text of [all, withoutTip(all)]) {
         const at = text.lastIndexOf("\n") + 1;
         const m = STATUS_LINE.exec(text.slice(at));
+        if (m && ONLY_CLOSING.test(m[2] || "")) return { status: "done", what: "", ...earlierQuestions(withoutTip(text.slice(0, at).trimEnd())) };
         if (m) return { status: m[1] ? "needs-you" : m[4] ? "done" : "waiting", what: m[2] || m[3] || "", ...earlierQuestions(withoutTip(text.slice(0, at).trimEnd())) };
       }
       return { status: "", what: "", ...declares ? earlierQuestions(withoutTip(all)) : { settled: "", canWait: "", body: withoutTip(all) } };
@@ -1407,7 +1409,290 @@ var require_declared_status = __commonJS({
       const before = [...line.slice(0, at).matchAll(/[.!][*_)"'`\u201d]*\s+/g)].pop();
       return before ? line.slice(before.index + before[0].length) : line;
     }
-    module2.exports = { parseStatus, leftForHim, askedHere, askedNearEnd, questionPart, ASKS, ASKED_ELSEWHERE };
+    module2.exports = { parseStatus, leftForHim, askedHere, askedNearEnd, questionPart, withoutCode, unquoted, ASKS, ASKED_ELSEWHERE };
+  }
+});
+
+// lib/attention-state.js
+var require_attention_state = __commonJS({
+  "lib/attention-state.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var os2 = require("os");
+    var path2 = require("path");
+    var SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+    var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
+    var STICKY = ["openAsk", "ask", "asks", "mail", "declares", "shells"];
+    var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
+    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "raised", "undeclared", "declared", "left-open", "peer-gone", "stale"]);
+    function getAttentionDir() {
+      return path2.join(os2.homedir(), ".claude-shared", "session-attention");
+    }
+    function getAttentionPath(sessionId) {
+      if (typeof sessionId !== "string" || !SAFE_ID.test(sessionId)) return null;
+      return path2.join(getAttentionDir(), `${sessionId}.json`);
+    }
+    function readAttentionState2(sessionId) {
+      const p = getAttentionPath(sessionId);
+      if (!p) return null;
+      try {
+        return JSON.parse(fs2.readFileSync(p, "utf8"));
+      } catch (_) {
+        return null;
+      }
+    }
+    function writeAttentionState2(sessionId, fields, { now = Date.now() } = {}) {
+      const p = getAttentionPath(sessionId);
+      if (!p) return { written: false, previous: null };
+      const previous = readAttentionState2(sessionId);
+      if (previous && Date.parse(previous.updatedAt) > now) return { written: false, previous };
+      const f = fields || {};
+      const state = {
+        v: 1,
+        sessionId,
+        agent: "claude",
+        state: f.state,
+        reason: f.reason || "",
+        detail: f.detail || ""
+      };
+      for (const key of CARRY_OVER) {
+        const value = f[key] !== void 0 && f[key] !== null && f[key] !== "" && f[key] !== 0 ? f[key] : previous ? previous[key] : void 0;
+        if (value !== void 0) state[key] = value;
+      }
+      for (const key of STICKY) {
+        const value = f[key] !== void 0 ? f[key] : previous ? previous[key] : void 0;
+        if (Array.isArray(value) ? value.length > 0 : value) state[key] = value;
+      }
+      if (f.staleAt) state.staleAt = f.staleAt;
+      if (Array.isArray(f.peers) && f.peers.length > 0) state.peers = f.peers;
+      if (f.unansweredSince) state.unansweredSince = f.unansweredSince;
+      state.updatedAt = new Date(now).toISOString();
+      try {
+        fs2.mkdirSync(path2.dirname(p), { recursive: true });
+        const tmp = `${p}.${process.pid}.tmp`;
+        fs2.writeFileSync(tmp, JSON.stringify(state));
+        fs2.renameSync(tmp, p);
+        return { written: true, previous };
+      } catch (_) {
+        return { written: false, previous };
+      }
+    }
+    function shouldNotifyTransition2(previous, next) {
+      if (!next || !NOTIFY_STATES.has(next.state)) return false;
+      if (previous && previous.openAsk && next.openAsk && STOP_REASONS.has(next.reason)) {
+        if (!next.declares) return !next.quiet && !(previous.state === "needs-you" && STOP_REASONS.has(previous.reason));
+        if (!previous.asks || !next.asks) return false;
+        return !previous.asks.some((q) => next.asks.some((n) => n.text === q.text));
+      }
+      if (previous && previous.state === next.state && previous.reason === next.reason && STOP_REASONS.has(next.reason)) {
+        return false;
+      }
+      return true;
+    }
+    module2.exports = { getAttentionDir, getAttentionPath, readAttentionState: readAttentionState2, writeAttentionState: writeAttentionState2, shouldNotifyTransition: shouldNotifyTransition2 };
+  }
+});
+
+// lib/peer-status.js
+var require_peer_status = __commonJS({
+  "lib/peer-status.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var os2 = require("os");
+    var path2 = require("path");
+    var { execFile: execFile2, execFileSync } = require("child_process");
+    var MAX_NAMES = 5;
+    var NAME = /`([\w-]+)`|\b([A-Za-z][\w-]*\w)/g;
+    var QUOTED = /"([^"]+)"|\u201c([^\u201d]+)\u201d/g;
+    function alive(pid) {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (e) {
+        return e.code === "EPERM";
+      }
+    }
+    function configDirs() {
+      const home = os2.homedir();
+      let dirs = [];
+      try {
+        dirs = fs2.readdirSync(home).filter((n) => /^\.claude(-|$)/.test(n)).map((n) => path2.join(home, n));
+      } catch (_) {
+      }
+      if (process.env.CLAUDE_CONFIG_DIR) dirs.push(process.env.CLAUDE_CONFIG_DIR);
+      return dirs;
+    }
+    function openSessions() {
+      const open = /* @__PURE__ */ new Map();
+      for (const dir of configDirs()) {
+        let files;
+        try {
+          files = fs2.readdirSync(path2.join(dir, "sessions"));
+        } catch (_) {
+          continue;
+        }
+        for (const f of files) {
+          if (path2.extname(f) !== ".json") continue;
+          try {
+            const { pid, sessionId, name } = JSON.parse(fs2.readFileSync(path2.join(dir, "sessions", f), "utf8"));
+            if (alive(pid)) open.set(sessionId || pid, { id: sessionId, name });
+          } catch (_) {
+          }
+        }
+      }
+      return [...open.values()];
+    }
+    function stateRootInSettings() {
+      for (const dir of configDirs()) {
+        try {
+          const { AGENT_CHAT_STATE_ROOT: root } = JSON.parse(fs2.readFileSync(path2.join(dir, "settings.json"), "utf8")).env;
+          if (root) return root;
+        } catch (_) {
+        }
+      }
+      return "";
+    }
+    function chatPaths(windows = process.platform === "win32") {
+      const home = os2.homedir();
+      const state = process.env.AGENT_CHAT_STATE_ROOT || stateRootInSettings() || path2.join(home, ".local", "state", "agent-chat");
+      const program = windows ? path2.join(process.env.LOCALAPPDATA || path2.join(home, "AppData", "Local"), "agent-chat") : state;
+      return { state, release: path2.join(program, "release-root") };
+    }
+    function chatCli(...args) {
+      const { state, release } = chatPaths();
+      if (!fs2.existsSync(path2.join(release, "current.json"))) return null;
+      const { id } = JSON.parse(fs2.readFileSync(path2.join(release, "current.json"), "utf8")).current;
+      return [
+        process.execPath,
+        [path2.join(release, "releases", id, "chat-cli.mjs"), ...args, "--json"],
+        { timeout: 3e3, windowsHide: true, encoding: "utf8", env: { ...process.env, AGENT_CHAT_STATE_ROOT: state, ELECTRON_RUN_AS_NODE: "1" } }
+      ];
+    }
+    async function ask(name) {
+      const cli = chatCli("owner", name);
+      if (!cli) return fs2.existsSync(chatPaths().state) ? "" : "[]";
+      return new Promise((resolve) => execFile2(...cli, (err, stdout) => resolve(err ? "" : stdout)));
+    }
+    function chatNameOf(sessionId) {
+      try {
+        const cli = chatCli("unread", "--session", sessionId);
+        const [room] = cli ? JSON.parse(execFileSync(...cli)).joined : [];
+        return room ? { name: room.name, project: room.project } : null;
+      } catch (_) {
+        return null;
+      }
+    }
+    async function holders(name, run) {
+      try {
+        const rows = JSON.parse(await run(name));
+        return Array.isArray(rows) ? rows.filter(Boolean) : null;
+      } catch (_) {
+        return null;
+      }
+    }
+    async function peerGone(name, run = ask) {
+      const rows = await holders(name, run) || [];
+      return rows.length > 0 && rows.every((r) => r.status === "closed");
+    }
+    async function allGone2(names, run = ask) {
+      for (const name of new Set(names)) if (!await peerGone(name, run)) return false;
+      return true;
+    }
+    async function openPeersIn2(text, run = ask) {
+      const names = /* @__PURE__ */ new Set();
+      for (const [, quoted, word] of String(text || "").matchAll(NAME)) {
+        if (quoted || /[A-Z\d-]/.test(word)) names.add(quoted || word);
+      }
+      const quotes = [...String(text || "").matchAll(QUOTED)].map((m) => (m[1] || m[2]).trim().toLowerCase());
+      const open = quotes.length > 0 ? [...new Set(openSessions().map((s) => s.name).filter(Boolean))].filter((t) => quotes.includes(t.trim().toLowerCase())) : [];
+      let answered = true;
+      for (const name of [...names].slice(0, MAX_NAMES)) {
+        const rows = await holders(name, run);
+        if (!rows) answered = false;
+        else if (rows.some((r) => r.status !== "closed")) open.push(name);
+      }
+      return { open, answered };
+    }
+    module2.exports = { allGone: allGone2, chatPaths, chatNameOf, openPeersIn: openPeersIn2, openSessions, alive };
+  }
+});
+
+// lib/same-question.js
+var require_same_question = __commonJS({
+  "lib/same-question.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var path2 = require("path");
+    var { getAttentionDir, readAttentionState: readAttentionState2 } = require_attention_state();
+    var { ASKS, withoutCode, unquoted } = require_declared_status();
+    var { openSessions } = require_peer_status();
+    var MAX_PARTS = 20;
+    var MAX_PART = 300;
+    var MIN_WORD = 3;
+    var COMMON = `the and for you your yours that this with are was but not can may have has had its one two three all any more than
+  then them they there here when what which who how why does did done will would should could shall let lets also only into onto
+  over under after before again still now first next each other another same these those both between about just like make made
+  take takes use used using get got give keep know think see look looks way new old too very much many some such own per out off
+  yes rec recommend recommended recommendation pick say said tell want need needs answer question reply open closed close wait
+  waiting ready finished finish start started build built change changed right wrong good fine okay commit committed push pushed
+  pull request merge merged review reviewed branch branches main dev worktree repo github private install installed publish
+  published release released version test tests tested check checks checked run runs session tab file files folder local copy
+  delete remove clean send sent message anything else everything something nothing without because once until while today tomorrow
+  later note page list part number small word step whether since from backup exists machine deployed`;
+    function stem(word) {
+      return word.length > 4 ? word.replace(/(ings?|ed|es|s)$/, "") : word.replace(/s$/, "");
+    }
+    var COMMON_STEMS = new Set(COMMON.split(/\s+/).map(stem));
+    function subject(text) {
+      const words = text.replace(/`[^`]*`/g, (name) => name.replace(/[^\p{L}\p{N}#]+/gu, "")).toLowerCase().normalize("NFKC").match(/[\p{L}\p{N}#]+/gu) || [];
+      return new Set(words.filter((w) => w.length >= MIN_WORD || /\d\d/.test(w) || /\d[a-z]|[a-z]\d/.test(w)).map(stem).filter((w) => !COMMON_STEMS.has(w)));
+    }
+    function questionsIn(body) {
+      const blocks = [];
+      let gap = true;
+      for (const raw of withoutCode(body).split("\n")) {
+        const line = raw.trim();
+        if (!line || /^(-{3,}|\|)/.test(line)) {
+          gap = true;
+          continue;
+        }
+        if (/^[\s*_]*(\d+[.)]|Q\d+|❓)|^#|^\*\*/.test(line) || gap && !/^[-*•] /.test(line) || blocks.length === 0) blocks.push(line);
+        else blocks[blocks.length - 1] += ` ${line}`;
+        gap = false;
+      }
+      return blocks.map((t) => t.replace(/https?:\/\/\S+|(^|\s)\/[\w.-]+\/\S+/g, " ").trim()).filter((t) => ASKS.test(unquoted(t))).map((t) => t.replace(/^[\s*_❓]*(\d+[.)]|Q\d+[.:]?)?[\s*_]*/, "").slice(0, MAX_PART)).slice(0, MAX_PARTS);
+    }
+    function match(mine, theirs) {
+      let best = null;
+      for (const a of mine) {
+        const A = subject(a);
+        for (const b of theirs) {
+          const B = subject(b);
+          const shared = [...A].filter((w) => B.has(w)).length;
+          const score = shared / Math.min(A.size, B.size) || 0;
+          if (!(shared >= 5 && score >= 0.6) && !(shared >= 7 && score >= 0.45)) continue;
+          if (shared / (A.size + B.size - shared) < 0.25) continue;
+          if (!best || score > best.score) best = { mine: a, question: b, score };
+        }
+      }
+      return best;
+    }
+    function parts(state) {
+      return state && state.declares && Array.isArray(state.asks) ? state.asks.flatMap((q) => q && Array.isArray(q.parts) ? q.parts : []) : [];
+    }
+    function sameQuestionElsewhere(sessionId, was, sessions = openSessions) {
+      const mine = parts(was);
+      if (mine.length === 0 || fs2.existsSync(path2.join(getAttentionDir(), "same-question-off"))) return null;
+      let best = null;
+      for (const { id, name } of sessions()) {
+        if (id === sessionId) continue;
+        const found = match(mine, parts(readAttentionState2(id)));
+        if (found && (!best || found.score > best.score)) best = { ...found, id, title: name || "" };
+      }
+      return best;
+    }
+    function sharedNote({ title, question }, chat) {
+      const how = chat ? `agent-chat, to \`${chat.name}\` in project \`${chat.project}\`` : `SendMessage, to "${title}"`;
+      return `The tab "${title}" is waiting for the user with what looks like a question they just answered here: "${question.replace(/\*+/g, "").slice(0, 160).trim()}". If their message answers that one too, send that tab one direct message with their exact words (${how}), never a broadcast. It is information for that tab, not an approval to commit, push, merge or delete. If it is a different question, do nothing and don't mention this.`;
+    }
+    module2.exports = { questionsIn, match, sameQuestionElsewhere, sharedNote };
   }
 });
 
@@ -1415,6 +1700,7 @@ var require_declared_status = __commonJS({
 var require_stop_classifier = __commonJS({
   "lib/stop-classifier.js"(exports2, module2) {
     var { parseStatus, leftForHim, askedHere, askedNearEnd, questionPart, ASKS, ASKED_ELSEWHERE } = require_declared_status();
+    var { questionsIn } = require_same_question();
     var MAX_DETAIL = 120;
     var MAX_ASKS = 20;
     var AGENT_CHAT_POST = "mcp__agent-chat__post";
@@ -1568,12 +1854,12 @@ var require_stop_classifier = __commonJS({
     function askIn(reply) {
       return reply.status === "needs-you" ? reply.what || askOf(reply.body) : askedHere(reply);
     }
-    function question(text) {
-      return { text, holds: true };
+    function question(text, parts) {
+      return { text, holds: true, ...Array.isArray(parts) && parts.length > 0 && { parts } };
     }
     function savedAsks2(s) {
       if (!s) return [];
-      if (Array.isArray(s.asks)) return s.asks.filter((q) => q && typeof q.text === "string").map((q) => question(q.text));
+      if (Array.isArray(s.asks)) return s.asks.filter((q) => q && typeof q.text === "string").map((q) => question(q.text, q.parts));
       return s.openAsk || s.ask ? [question(s.ask || s.detail || "")] : [];
     }
     function afterReply(asks, reply, left, midTurn = false) {
@@ -1581,7 +1867,7 @@ var require_stop_classifier = __commonJS({
       if (reply.canWait && open.length === 0 && !(midTurn && asks.length === 0)) open = [question(shown(reply.canWait))];
       if (!left) return open;
       const text = shown(left);
-      return [...open.filter((q) => q.text !== text), question(text)];
+      return [...open.filter((q) => q.text !== text), question(text, reply.status === "needs-you" ? questionsIn(reply.body) : [])];
     }
     function carriedAsks(msg, entries, { openAsk, declares, handedOff = 0, ...saved }) {
       const outOfReach = lastReply(entries) < 0 && !(entries.length > 0 && handedOff > Date.parse(entries[0].timestamp));
@@ -1648,85 +1934,6 @@ var require_stop_classifier = __commonJS({
       return result("needs-you", "undeclared", firstLine(body));
     }
     module2.exports = { classifyStop: classifyStop2, runningShells: runningShells2, savedAsks: savedAsks2, asksNow, pendingMail: pendingMail2, entryOrigin, MAX_DETAIL };
-  }
-});
-
-// lib/attention-state.js
-var require_attention_state = __commonJS({
-  "lib/attention-state.js"(exports2, module2) {
-    var fs2 = require("fs");
-    var os2 = require("os");
-    var path2 = require("path");
-    var SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
-    var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
-    var STICKY = ["openAsk", "ask", "asks", "mail", "declares", "shells"];
-    var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
-    var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "raised", "undeclared", "declared", "left-open", "peer-gone", "stale"]);
-    function getAttentionDir() {
-      return path2.join(os2.homedir(), ".claude-shared", "session-attention");
-    }
-    function getAttentionPath(sessionId) {
-      if (typeof sessionId !== "string" || !SAFE_ID.test(sessionId)) return null;
-      return path2.join(getAttentionDir(), `${sessionId}.json`);
-    }
-    function readAttentionState2(sessionId) {
-      const p = getAttentionPath(sessionId);
-      if (!p) return null;
-      try {
-        return JSON.parse(fs2.readFileSync(p, "utf8"));
-      } catch (_) {
-        return null;
-      }
-    }
-    function writeAttentionState2(sessionId, fields, { now = Date.now() } = {}) {
-      const p = getAttentionPath(sessionId);
-      if (!p) return { written: false, previous: null };
-      const previous = readAttentionState2(sessionId);
-      if (previous && Date.parse(previous.updatedAt) > now) return { written: false, previous };
-      const f = fields || {};
-      const state = {
-        v: 1,
-        sessionId,
-        agent: "claude",
-        state: f.state,
-        reason: f.reason || "",
-        detail: f.detail || ""
-      };
-      for (const key of CARRY_OVER) {
-        const value = f[key] !== void 0 && f[key] !== null && f[key] !== "" && f[key] !== 0 ? f[key] : previous ? previous[key] : void 0;
-        if (value !== void 0) state[key] = value;
-      }
-      for (const key of STICKY) {
-        const value = f[key] !== void 0 ? f[key] : previous ? previous[key] : void 0;
-        if (Array.isArray(value) ? value.length > 0 : value) state[key] = value;
-      }
-      if (f.staleAt) state.staleAt = f.staleAt;
-      if (Array.isArray(f.peers) && f.peers.length > 0) state.peers = f.peers;
-      if (f.unansweredSince) state.unansweredSince = f.unansweredSince;
-      state.updatedAt = new Date(now).toISOString();
-      try {
-        fs2.mkdirSync(path2.dirname(p), { recursive: true });
-        const tmp = `${p}.${process.pid}.tmp`;
-        fs2.writeFileSync(tmp, JSON.stringify(state));
-        fs2.renameSync(tmp, p);
-        return { written: true, previous };
-      } catch (_) {
-        return { written: false, previous };
-      }
-    }
-    function shouldNotifyTransition2(previous, next) {
-      if (!next || !NOTIFY_STATES.has(next.state)) return false;
-      if (previous && previous.openAsk && next.openAsk && STOP_REASONS.has(next.reason)) {
-        if (!next.declares) return !next.quiet && !(previous.state === "needs-you" && STOP_REASONS.has(previous.reason));
-        if (!previous.asks || !next.asks) return false;
-        return !previous.asks.some((q) => next.asks.some((n) => n.text === q.text));
-      }
-      if (previous && previous.state === next.state && previous.reason === next.reason && STOP_REASONS.has(next.reason)) {
-        return false;
-      }
-      return true;
-    }
-    module2.exports = { getAttentionDir, getAttentionPath, readAttentionState: readAttentionState2, writeAttentionState: writeAttentionState2, shouldNotifyTransition: shouldNotifyTransition2 };
   }
 });
 
@@ -1827,129 +2034,42 @@ var require_attention_log = __commonJS({
           ...next.lookup && { lookup: next.lookup }
           // agent-chat didn't answer who is open
         };
-        const file = getLogPath();
-        fs2.mkdirSync(path2.dirname(file), { recursive: true });
-        try {
-          if (fs2.statSync(file).size >= maxBytes) fs2.renameSync(file, path2.join(path2.dirname(file), "log.1.jsonl"));
-        } catch (_) {
-        }
-        fs2.appendFileSync(file, JSON.stringify(entry) + "\n");
+        append(entry, maxBytes);
         return true;
       } catch (_) {
         return false;
       }
     }
+    function append(entry, maxBytes) {
+      const file = getLogPath();
+      fs2.mkdirSync(path2.dirname(file), { recursive: true });
+      try {
+        if (fs2.statSync(file).size >= maxBytes) fs2.renameSync(file, path2.join(path2.dirname(file), "log.1.jsonl"));
+      } catch (_) {
+      }
+      fs2.appendFileSync(file, JSON.stringify(entry) + "\n");
+    }
+    function logSameQuestion({ sessionId, transcriptPath, cwd, found, now = Date.now() }) {
+      try {
+        append({
+          ts: new Date(now).toISOString(),
+          sessionId,
+          title: sessionTitle(transcriptPath),
+          project: cwd || "",
+          event: "SameQuestion",
+          other: found.id,
+          otherTitle: found.title,
+          mine: found.mine,
+          theirs: found.question,
+          score: Number(found.score.toFixed(2))
+        }, MAX_BYTES);
+      } catch (_) {
+      }
+    }
     function removeLog() {
       for (const name of ["log.jsonl", "log.1.jsonl"]) fs2.rmSync(path2.join(getAttentionDir(), name), { force: true });
     }
-    module2.exports = { getLogPath, sessionTitle, markChanged, logTransition: logTransition2, removeLog, MAX_BYTES, TAIL_CHARS };
-  }
-});
-
-// lib/peer-status.js
-var require_peer_status = __commonJS({
-  "lib/peer-status.js"(exports2, module2) {
-    var fs2 = require("fs");
-    var os2 = require("os");
-    var path2 = require("path");
-    var { execFile: execFile2 } = require("child_process");
-    var MAX_NAMES = 5;
-    var NAME = /`([\w-]+)`|\b([A-Za-z][\w-]*\w)/g;
-    var QUOTED = /"([^"]+)"|\u201c([^\u201d]+)\u201d/g;
-    function alive(pid) {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (e) {
-        return e.code === "EPERM";
-      }
-    }
-    function configDirs() {
-      const home = os2.homedir();
-      let dirs = [];
-      try {
-        dirs = fs2.readdirSync(home).filter((n) => /^\.claude(-|$)/.test(n)).map((n) => path2.join(home, n));
-      } catch (_) {
-      }
-      if (process.env.CLAUDE_CONFIG_DIR) dirs.push(process.env.CLAUDE_CONFIG_DIR);
-      return dirs;
-    }
-    function openTitles() {
-      const titles = [];
-      for (const dir of configDirs()) {
-        let files;
-        try {
-          files = fs2.readdirSync(path2.join(dir, "sessions"));
-        } catch (_) {
-          continue;
-        }
-        for (const f of files) {
-          if (path2.extname(f) !== ".json") continue;
-          try {
-            const { pid, name } = JSON.parse(fs2.readFileSync(path2.join(dir, "sessions", f), "utf8"));
-            if (name && alive(pid)) titles.push(name);
-          } catch (_) {
-          }
-        }
-      }
-      return titles;
-    }
-    function stateRootInSettings() {
-      for (const dir of configDirs()) {
-        try {
-          const { AGENT_CHAT_STATE_ROOT: root } = JSON.parse(fs2.readFileSync(path2.join(dir, "settings.json"), "utf8")).env;
-          if (root) return root;
-        } catch (_) {
-        }
-      }
-      return "";
-    }
-    function chatPaths(windows = process.platform === "win32") {
-      const home = os2.homedir();
-      const state = process.env.AGENT_CHAT_STATE_ROOT || stateRootInSettings() || path2.join(home, ".local", "state", "agent-chat");
-      const program = windows ? path2.join(process.env.LOCALAPPDATA || path2.join(home, "AppData", "Local"), "agent-chat") : state;
-      return { state, release: path2.join(program, "release-root") };
-    }
-    async function ask(name) {
-      const { state, release } = chatPaths();
-      if (!fs2.existsSync(path2.join(release, "current.json"))) return fs2.existsSync(state) ? "" : "[]";
-      const { id } = JSON.parse(fs2.readFileSync(path2.join(release, "current.json"), "utf8")).current;
-      const args = [path2.join(release, "releases", id, "chat-cli.mjs"), "owner", name, "--json"];
-      const opts = { timeout: 3e3, windowsHide: true, encoding: "utf8", env: { ...process.env, AGENT_CHAT_STATE_ROOT: state, ELECTRON_RUN_AS_NODE: "1" } };
-      return new Promise((resolve) => execFile2(process.execPath, args, opts, (err, stdout) => resolve(err ? "" : stdout)));
-    }
-    async function holders(name, run) {
-      try {
-        const rows = JSON.parse(await run(name));
-        return Array.isArray(rows) ? rows.filter(Boolean) : null;
-      } catch (_) {
-        return null;
-      }
-    }
-    async function peerGone(name, run = ask) {
-      const rows = await holders(name, run) || [];
-      return rows.length > 0 && rows.every((r) => r.status === "closed");
-    }
-    async function allGone2(names, run = ask) {
-      for (const name of new Set(names)) if (!await peerGone(name, run)) return false;
-      return true;
-    }
-    async function openPeersIn2(text, run = ask) {
-      const names = /* @__PURE__ */ new Set();
-      for (const [, quoted, word] of String(text || "").matchAll(NAME)) {
-        if (quoted || /[A-Z\d-]/.test(word)) names.add(quoted || word);
-      }
-      const quotes = [...String(text || "").matchAll(QUOTED)].map((m) => (m[1] || m[2]).trim().toLowerCase());
-      const open = quotes.length > 0 ? [...new Set(openTitles())].filter((t) => quotes.includes(t.trim().toLowerCase())) : [];
-      let answered = true;
-      for (const name of [...names].slice(0, MAX_NAMES)) {
-        const rows = await holders(name, run);
-        if (!rows) answered = false;
-        else if (rows.some((r) => r.status !== "closed")) open.push(name);
-      }
-      return { open, answered };
-    }
-    module2.exports = { allGone: allGone2, chatPaths, openPeersIn: openPeersIn2, alive };
+    module2.exports = { getLogPath, sessionTitle, markChanged, logTransition: logTransition2, logSameQuestion, removeLog, MAX_BYTES, TAIL_CHARS };
   }
 });
 
@@ -1962,8 +2082,26 @@ var require_stale_waits = __commonJS({
     var { logTransition: logTransition2 } = require_attention_log();
     var { openPeersIn: openPeersIn2, alive } = require_peer_status();
     var STALE_MS = 2 * 60 * 60 * 1e3;
-    function staleAt2(now) {
-      return new Date(now + STALE_MS).toISOString();
+    var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    var MONTH = `(${MONTHS.join("|")})[a-z]*`;
+    var DATE = new RegExp(`\\b(\\d{4})-(\\d\\d)-(\\d\\d)\\b|\\b(\\d{1,2})(?:st|nd|rd|th)? ${MONTH}\\b|\\b${MONTH} (\\d{1,2})(?:st|nd|rd|th)?\\b`, "g");
+    var MAX_DAYS = 60;
+    function namedDay(text, now) {
+      const today = new Date(now);
+      let last = 0;
+      for (const [, y, m, d, d1, m1, m2, d2] of String(text || "").matchAll(DATE)) {
+        const month = y ? Number(m) - 1 : MONTHS.indexOf(m1 || m2);
+        const dayOfMonth = Number(d || d1 || d2);
+        for (const year of y ? [Number(y)] : [today.getFullYear(), today.getFullYear() + 1]) {
+          const day = new Date(year, month, dayOfMonth);
+          const at = day.getTime();
+          if (day.getMonth() === month && at > now && at < now + MAX_DAYS * 24 * 60 * 60 * 1e3) last = Math.max(last, at);
+        }
+      }
+      return last;
+    }
+    function staleAt2(now, text) {
+      return new Date(Math.max(now + STALE_MS, namedDay(text, now))).toISOString();
     }
     async function sweepStaleWaits({ now = Date.now(), isAlive = alive, openPeers = openPeersIn2 } = {}) {
       const raised = [];
@@ -2493,7 +2631,7 @@ function xmlEsc(s) {
       }
       const promptAt = entries.length > 0 ? Date.parse(entries[0].timestamp) : 0;
       if (next.reason === "said" && !next.elsewhere && !(handedOff > promptAt)) {
-        next.staleAt = staleAt(hookStartedAt);
+        next.staleAt = staleAt(hookStartedAt, next.detail);
         const { open, answered } = await openPeersIn(next.detail);
         next.peers = open;
         if (!answered) next.lookup = "failed";

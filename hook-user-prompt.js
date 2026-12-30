@@ -4,18 +4,21 @@
 // will be treated as a fresh stage and fire a notification even if its
 // event type matches the previous one. No OS notification, no sound.
 //
-// Whatever this prints lands in the model's context, so it prints one thing
+// Whatever this prints lands in the model's context, so it prints two things
 // only: when a task or another session wakes up a session whose tab is marked
-// for an unanswered question, how to say that the question is settled.
+// for an unanswered question, how to say that the question is settled. And when
+// the user answers a question that another tab waits with too, which tab that is.
 const fs = require('fs');
 const path = require('path');
 const { getStateDir } = require('./lib/state-paths');
 const { advanceOnPrompt } = require('./lib/stage-dedup');
 const { readAttentionState, writeAttentionState } = require('./lib/attention-state');
-const { logTransition } = require('./lib/attention-log');
+const { logTransition, logSameQuestion } = require('./lib/attention-log');
 const { shouldSkipForHost } = require('./lib/host-optout');
 const { asksNow } = require('./lib/stop-classifier');
 const { readTurnEntries } = require('./lib/transcript-turn');
+const { sameQuestionElsewhere, sharedNote } = require('./lib/same-question');
+const { chatNameOf } = require('./lib/peer-status');
 
 (() => {
   // A host that opts out of our notifications gets no stage bookkeeping
@@ -77,11 +80,17 @@ const { readTurnEntries } = require('./lib/transcript-turn');
   if (res.written) {
     logTransition({ sessionId, previous: res.previous, next, event: 'UserPromptSubmit', cwd, transcriptPath, now: startedAt });
   }
+  const tell = (additionalContext) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
+  const found = fromHim ? sameQuestionElsewhere(sessionId, was) : null;
+  if (found) {
+    logSameQuestion({ sessionId, transcriptPath, cwd, found, now: startedAt });
+    tell(sharedNote(found, chatNameOf(found.id)));
+  }
   if (open.length > 0) {
     const additionalContext = `This tab is marked "needs you", because the user hasn't answered: ${open.slice(-5).map(q => `"${q || 'your earlier question'}"`).join(', ')}${open.length > 5 ? ` and ${open.length - 5} older` : ''}. ` +
       'The mark stays until they do, also while you go on without the answer. If it was answered somewhere else, or no longer matters, write "Settled: <the question>" ' +
       'on a line of its own as soon as you know, before you go on with the work. Once is enough.' +
       (open.length > 1 ? ' The line counts for all of them. If one of them is still open, keep the line for the end of your turn, ask that one again there, and end with "Status: needs you: <what>".' : '');
-    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
+    tell(additionalContext);
   }
 })();
