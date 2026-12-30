@@ -25,7 +25,7 @@ Works on **macOS**, **Windows**, and **Linux**, across multiple VS Code windows 
 
    If you ever need to re-run setup: `Ctrl/Cmd+Shift+P` → **"Claude Notifications: Set Up Claude Code Hooks"**.
 
-## What's New in v3.16.0
+## What's New in v3.16.1
 
 - **A wrong mark you complain about is saved.** Write "why is there a needs you here?" and the hook keeps the reply and the mark on your machine, as a test for the next version. Only for sessions that write the `Status:` line below.
 - **New in 3.15: one answer for two tabs.** When two sessions ask you the same question, the one you answer is told which other tab waits with it, so it can pass your words on. Only for sessions that write the `Status:` line below.

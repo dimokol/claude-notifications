@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.16.1] - 2026-12-30
+
+For sessions that end their replies with a `Status:` line.
+
+### Changed
+- **A woken session is reminded of an open question once.** Each time a task or another session woke a tab marked "needs you", the hook told it again which questions you haven't answered. In two days with many tabs, 276 of 479 reminders had nothing new. Now it tells the session again only when a new question is added. The mark itself doesn't change.
+
 ## [3.16.0] - 2026-12-30
 
 For sessions that end their replies with a `Status:` line.

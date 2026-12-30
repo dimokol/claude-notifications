@@ -276,7 +276,7 @@ var require_attention_state = __commonJS({
     var path2 = require("path");
     var SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
     var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
-    var STICKY = ["openAsk", "ask", "asks", "mail", "declares", "shells"];
+    var STICKY = ["openAsk", "ask", "asks", "told", "mail", "declares", "shells"];
     var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
     var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "raised", "undeclared", "declared", "left-open", "peer-gone", "stale"]);
     function getAttentionDir() {
@@ -1267,11 +1267,14 @@ var { isComplaint, saveCase } = require_mark_case();
   const was = readAttentionState(sessionId);
   const asks = !fromHim && was && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { since: Date.parse(was.updatedAt) }) : []) : null;
   const open = (asks || []).map((q) => q.text);
+  const told = was && was.told || [];
+  const remind = open.some((q) => !told.includes(q));
   const res = writeAttentionState(sessionId, {
     ...next,
     openAsk: fromHim ? false : asks ? open.length > 0 : void 0,
     ask: fromHim ? "" : asks ? open[open.length - 1] || "" : void 0,
     asks: fromHim ? [] : asks || void 0,
+    told: fromHim ? [] : asks ? open : void 0,
     // What runs now is older than this prompt (lib/stop-classifier.js).
     shells: fromHim && was && Array.isArray(was.shells) ? was.shells.map((s) => ({ ...s, old: true })) : void 0,
     cwd,
@@ -1294,7 +1297,7 @@ var { isComplaint, saveCase } = require_mark_case();
     logSameQuestion({ sessionId, transcriptPath, cwd, found, now: startedAt });
     tell(sharedNote(found, chatNameOf(found.id)));
   }
-  if (open.length > 0) {
+  if (remind) {
     const additionalContext = `This tab is marked "needs you", because the user hasn't answered: ${open.slice(-5).map((q) => `"${q || "your earlier question"}"`).join(", ")}${open.length > 5 ? ` and ${open.length - 5} older` : ""}. The mark stays until they do, also while you go on without the answer. If it was answered somewhere else, or no longer matters, write "Settled: <the question>" on a line of its own as soon as you know, before you go on with the work. Once is enough.` + (open.length > 1 ? ' The line counts for all of them. If one of them is still open, keep the line for the end of your turn, ask that one again there, and end with "Status: needs you: <what>".' : "");
     tell(additionalContext);
   }
