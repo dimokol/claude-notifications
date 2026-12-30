@@ -41,7 +41,7 @@ const { readTerminalNamesCache, lookupCustomName } = require('./lib/terminal-nam
 const { isExecutable, normalizeEditorHost, readEditorHost, safeCliName } = require('./lib/mac-code-cli');
 const { foreignHostApp } = require('./lib/mac-host-app');
 const { shouldSkipForHost } = require('./lib/host-optout');
-const { classifyStop, savedAsks, pendingMail } = require('./lib/stop-classifier');
+const { classifyStop, runningShells, savedAsks, pendingMail } = require('./lib/stop-classifier');
 const { staleAt } = require('./lib/stale-waits');
 const { leftOpen } = require('./lib/close-check');
 const { allGone, openPeersIn } = require('./lib/peer-status');
@@ -288,7 +288,8 @@ function xmlEsc(s) {
       const before = readAttentionState(sessionId);
       const mail = pendingMail(entries, before && Array.isArray(before.mail) ? before.mail : []);
       const handedOff = handedOffAt(sessionId);
-      next = { openAsk: false, ask: '', asks: [], mail, ...classifyStop(hookInput, entries, { mail, declares: !!(before && before.declares), openAsk: !!(before && before.openAsk), asks: savedAsks(before), handedOff }) };
+      const shells = runningShells(hookInput, before && before.shells);
+      next = { openAsk: false, ask: '', asks: [], mail, shells, ...classifyStop(hookInput, entries, { mail, shells, declares: !!(before && before.declares), openAsk: !!(before && before.openAsk), asks: savedAsks(before), handedOff }) };
       // Nobody is left to answer: it's his move.
       if (next.reason === 'peer' && await allGone(mail.map(m => m.to))) {
         next = { ...next, state: 'needs-you', reason: 'peer-gone', detail: `${mail[mail.length - 1].to} closed without answering` };
