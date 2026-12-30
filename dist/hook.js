@@ -2262,7 +2262,7 @@ var require_close_check = __commonJS({
       const pending = checks.some((c) => c.status && c.status !== "COMPLETED" || c.state === "PENDING" || c.state === "EXPECTED");
       return pending || pr.reviewDecision === "REVIEW_REQUIRED" ? "other" : "him";
     }
-    async function leftOpen2(transcriptPath, { git, gh, since = 0 } = {}) {
+    async function leftOpen2(transcriptPath, { git, gh, since = 0, reply = "" } = {}) {
       const runGit = git || ((args) => run("git", ["--no-optional-locks", ...args], 5e3));
       const runGh = gh || ((args) => run("gh", args, 8e3));
       const did = await collect(transcriptPath, since);
@@ -2309,17 +2309,20 @@ var require_close_check = __commonJS({
         }
       }
       for (const url of did.prs) {
-        const label = `PR #${url.split("/").pop()}`;
+        const number = url.split("/").pop();
+        const label = `PR #${number}`;
+        const named = new RegExp(`(#|/pull/)${number}\\b`).test(reply);
         const out = await runGh(["pr", "view", url, "--json", "state,isDraft,reviewDecision,statusCheckRollup"]);
         let pr = null;
         try {
           pr = JSON.parse(out);
         } catch (_) {
         }
-        if (!pr) mine.push(`couldn't check ${label}`);
-        else if (pr.state === "OPEN") {
+        if (!pr) {
+          if (!named) mine.push(`couldn't check ${label}`);
+        } else if (pr.state === "OPEN") {
           if (prWaitsOn(pr) === "other") others.push(`${label} waits on review or CI`);
-          else mine.push(`${label} is still open`);
+          else if (!named) mine.push(`${label} is still open`);
         }
       }
       if (others.length > 0 && mine.every((m) => m.startsWith("worktree "))) return { on: "other", detail: others.join(", ") };
@@ -2641,7 +2644,7 @@ function xmlEsc(s) {
         if (!answered) next.lookup = "failed";
       }
       if (next.state === "done" && transcriptPath) {
-        const left = await leftOpen(transcriptPath, { since: handedOff }).catch(() => null);
+        const left = await leftOpen(transcriptPath, { since: handedOff, reply: hookInput.last_assistant_message }).catch(() => null);
         if (left) next = { ...next, state: left.on === "him" ? "needs-you" : "waiting", reason: left.on === "him" ? "left-open" : "pr", detail: left.detail.slice(0, 120) };
       }
     } else {

@@ -308,7 +308,7 @@ function xmlEsc(s) {
       }
       // "I'm finished" is a claim; check it before drawing the close mark.
       if (next.state === 'done' && transcriptPath) {
-        const left = await leftOpen(transcriptPath, { since: handedOff }).catch(() => null);
+        const left = await leftOpen(transcriptPath, { since: handedOff, reply: hookInput.last_assistant_message }).catch(() => null);
         if (left) next = { ...next, state: left.on === 'him' ? 'needs-you' : 'waiting', reason: left.on === 'him' ? 'left-open' : 'pr', detail: left.detail.slice(0, 120) };
       }
     } else {

@@ -1,6 +1,6 @@
 # Changelog
 
-## [3.16.0] - unreleased
+## [3.16.0] - 2026-12-30
 
 For sessions that end their replies with a `Status:` line.
 
@@ -10,6 +10,10 @@ For sessions that end their replies with a `Status:` line.
 
 ### Changed
 - **The log of the marks reaches back a week.** With many tabs open, 2 MB was full after three days. Each of the two files now holds 5 MB.
+
+### Fixed
+- **A finished session keeps its done mark when it names the pull requests it leaves open.** The check after `Status: done` marked every open pull request of the session as forgotten, also those the reply said were parked until a release. It still marks one the reply doesn't name, and uncommitted files, unpushed commits and leftover worktrees.
+- **A complaint about a mark no longer counts as an answer to pass on.** With two tabs on the same question, the session was told to pass your complaint on to the other one.
 
 ## [3.15.0] - 2026-12-30
 

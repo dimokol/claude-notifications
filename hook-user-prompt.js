@@ -82,11 +82,13 @@ const { isComplaint, saveCase } = require('./lib/mark-case');
     logTransition({ sessionId, previous: res.previous, next, event: 'UserPromptSubmit', him: fromHim, cwd, transcriptPath, now: startedAt });
   }
   // A wrong mark he complains about is kept as a test for the next version.
-  if (fromHim && was && was.declares && isComplaint(input.prompt)) {
+  const complains = fromHim && was && was.declares && isComplaint(input.prompt);
+  if (complains) {
     try { saveCase({ sessionId, said: input.prompt, was, title: sessionTitle(transcriptPath), cwd, transcriptPath, now: startedAt }); } catch (_) {}
   }
   const tell = (additionalContext) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
-  const found = fromHim ? sameQuestionElsewhere(sessionId, was) : null;
+  // A complaint answers nothing, so there is nothing to pass on to another tab.
+  const found = fromHim && !complains ? sameQuestionElsewhere(sessionId, was) : null;
   if (found) {
     logSameQuestion({ sessionId, transcriptPath, cwd, found, now: startedAt });
     tell(sharedNote(found, chatNameOf(found.id)));

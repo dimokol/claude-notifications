@@ -40,7 +40,7 @@ repo root
 │   ├── mac-host-app.js       # Which .app hosts the session (from the PID chain); non-editor hosts get an `open -a` banner click instead of the workspace.
 │   ├── same-question.js      # The user answers a question that another open tab waits with too: tells the session he answered which tab that is. Sends nothing itself. Off switch: `same-question-off` next to the state files.
 │   ├── settled-while-working.js # Takes the mark off a working tab once its session writes "Settled:".
-│   ├── close-check.js        # After a close phrase: did the session leave edits, commits, worktrees or PRs open?
+│   ├── close-check.js        # After a close phrase: did the session leave edits, commits, worktrees or PRs open? A PR its last reply names doesn't count.
 │   ├── mark-case.js          # The user complains about a mark: saves his words, the mark and the reply in ~/.claude-shared/session-attention/cases. Those are private, so tests here use other words. Replay: scripts/replay-attention.js --cases.
 │   ├── attention-log.js      # Appends a line to ~/.claude-shared/session-attention/log.jsonl per tab-mark change (two files of 5 MB), only for sessions that write status lines. Audit: scripts/attention-audit.js.
 │   ├── peer-status.js        # Which sessions are still open: the peers with unanswered mail, and those a "waiting on" line names, by chat name (agent-chat's CLI, on Windows under %LOCALAPPDATA%) or by tab title in quotes (Claude Code's session files).
