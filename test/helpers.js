@@ -7,6 +7,7 @@
 // root lazily via os.homedir(), so requiring this module before the test
 // bodies run is enough — require order relative to the lib modules does
 // not matter. Forked worker fixtures inherit the sandboxed env.
+require('./tmp');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
