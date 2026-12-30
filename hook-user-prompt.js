@@ -60,14 +60,16 @@ const { readTurnEntries } = require('./lib/transcript-turn');
   // Only for sessions that write status lines: nothing else reads the answer.
   // It may have asked or said so since the file was written: earlier in this turn,
   // or in a reply whose Stop hook is still running.
-  const was = fromHim ? null : readAttentionState(sessionId);
-  const asks = was && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { since: Date.parse(was.updatedAt) }) : []) : null;
+  const was = readAttentionState(sessionId);
+  const asks = !fromHim && was && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { since: Date.parse(was.updatedAt) }) : []) : null;
   const open = (asks || []).map(q => q.text);
   const res = writeAttentionState(sessionId, {
     ...next,
     openAsk: fromHim ? false : asks ? open.length > 0 : undefined,
     ask: fromHim ? '' : asks ? open[open.length - 1] || '' : undefined,
     asks: fromHim ? [] : asks || undefined,
+    // What runs now is older than this prompt (lib/stop-classifier.js).
+    shells: fromHim && was && Array.isArray(was.shells) ? was.shells.map(s => ({ ...s, old: true })) : undefined,
     cwd,
     configDir: process.env.CLAUDE_CONFIG_DIR || undefined,
     transcriptPath

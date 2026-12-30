@@ -72,7 +72,7 @@ test('a repeated Stop-derived state (wake-up turns with no prompt between) stays
 test('a new question after the old one was settled is news', () => {
   const asks = (...texts) => ({ openAsk: true, asks: texts.map(text => ({ text, holds: true })) });
   const working = { state: 'working', reason: 'prompt', ...asks('The Pixel?') };
-  const next = (...texts) => ({ state: 'needs-you', reason: 'stop', ...asks(...texts) });
+  const next = (...texts) => ({ state: 'needs-you', reason: 'stop', declares: true, ...asks(...texts) });
   assert.equal(shouldNotifyTransition(working, next('The folders?')), true);
   assert.equal(shouldNotifyTransition(working, next('The Pixel?')), false);
   // Still open next to a new one: not told apart from the same question in other words.
@@ -99,7 +99,16 @@ test('openAsk and mail stick until a writer sets them again', () => {
 });
 
 test('a question still open after a wake-up does not notify again', () => {
-  const next = { state: 'needs-you', reason: 'stop', openAsk: true };
+  const next = { state: 'needs-you', reason: 'stop', openAsk: true, declares: true };
   assert.equal(shouldNotifyTransition({ state: 'working', reason: 'prompt', openAsk: true }, next), false);
   assert.equal(shouldNotifyTransition({ state: 'working', reason: 'prompt' }, next), true);
+});
+
+test('without status lines, a finished turn under an open question is news once', () => {
+  const working = { state: 'working', reason: 'prompt', openAsk: true };
+  const next = { state: 'needs-you', reason: 'stop', openAsk: true };
+  assert.equal(shouldNotifyTransition(working, next), true);
+  assert.equal(shouldNotifyTransition(working, { ...next, quiet: true }), false, 'its own work goes on');
+  assert.equal(shouldNotifyTransition({ ...next, reason: 'undeclared' }, next), false, 'no wake-up in between');
+  assert.equal(shouldNotifyTransition({ ...next, reason: 'permission' }, next), true);
 });

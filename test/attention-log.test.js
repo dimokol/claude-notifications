@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { getLogPath, sessionTitle, logTransition, TAIL_CHARS } = require('../lib/attention-log');
+const { getLogPath, sessionTitle, logTransition, removeLog, TAIL_CHARS } = require('../lib/attention-log');
 const { suspectOf, audit, format, readLog } = require('../scripts/attention-audit');
 
 const tmp = fs.mkdtempSync(path.join(sandboxHome, 'transcripts-'));
@@ -54,7 +54,7 @@ test('field shape of a Stop line', () => {
   const msg = 'a'.repeat(500) + ' Closing this session now.';
   const wrote = logTransition({
     sessionId: 's-1', previous: { state: 'working', reason: 'prompt' },
-    next: { state: 'needs-you', reason: 'stop', detail: 'Closing this session now.' },
+    next: { state: 'needs-you', reason: 'stop', detail: 'Closing this session now.', declares: true },
     event: 'Stop', cwd: '/p/ridebly', transcriptPath: f, lastMessage: msg, now: 1000
   });
   assert.equal(wrote, true);
@@ -72,10 +72,10 @@ test('field shape of a Stop line', () => {
 test('only a changed mark is logged', () => {
   reset();
   const base = { sessionId: 's-2', event: 'Stop', cwd: '/p' };
-  assert.equal(logTransition({ ...base, previous: null, next: { state: 'working', reason: 'prompt' } }), true);
+  assert.equal(logTransition({ ...base, previous: null, next: { state: 'working', reason: 'prompt', declares: true } }), true);
   assert.equal(logTransition({ ...base, previous: { state: 'working', reason: 'prompt' }, next: { state: 'working', reason: 'prompt' } }), false);
-  assert.equal(logTransition({ ...base, previous: { state: 'needs-you', reason: 'question' }, next: { state: 'needs-you', reason: 'stop' } }), true);
-  assert.equal(logTransition({ ...base, sessionId: '', previous: null, next: { state: 'done', reason: 'x' } }), false);
+  assert.equal(logTransition({ ...base, previous: { state: 'needs-you', reason: 'question' }, next: { state: 'needs-you', reason: 'stop', declares: true } }), true);
+  assert.equal(logTransition({ ...base, sessionId: '', previous: null, next: { state: 'done', reason: 'x', declares: true } }), false);
   const lines = readLines();
   assert.equal(lines.length, 2);
   assert.equal(lines[0].from, '');
@@ -88,13 +88,13 @@ test('rotates to log.1.jsonl at the size limit, replacing the old one', () => {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'log.1.jsonl'), 'ancient\n');
   fs.writeFileSync(getLogPath(), 'x'.repeat(200) + '\n');
-  logTransition({ sessionId: 's-3', previous: null, next: { state: 'done', reason: 'declared' }, maxBytes: 100 });
+  logTransition({ sessionId: 's-3', previous: null, next: { state: 'done', reason: 'declared', declares: true }, maxBytes: 100 });
   assert.equal(fs.readFileSync(path.join(dir, 'log.1.jsonl'), 'utf8'), 'x'.repeat(200) + '\n');
   const lines = readLines();
   assert.equal(lines.length, 1);
   assert.equal(lines[0].sessionId, 's-3');
   // below the limit, it appends
-  logTransition({ sessionId: 's-4', previous: null, next: { state: 'done', reason: 'declared' }, maxBytes: 10000 });
+  logTransition({ sessionId: 's-4', previous: null, next: { state: 'done', reason: 'declared', declares: true }, maxBytes: 10000 });
   assert.equal(readLines().length, 2);
 });
 
@@ -104,11 +104,31 @@ test('a failed write returns false and never throws', () => {
   fs.mkdirSync(path.dirname(dir), { recursive: true });
   fs.writeFileSync(dir, 'a file where the dir should be');
   try {
-    assert.equal(logTransition({ sessionId: 's-5', previous: null, next: { state: 'done', reason: 'x' } }), false);
+    assert.equal(logTransition({ sessionId: 's-5', previous: null, next: { state: 'done', reason: 'x', declares: true } }), false);
   } finally {
     fs.rmSync(dir, { force: true });
   }
   assert.equal(logTransition({ sessionId: 's-6', previous: null, next: null }), false);
+});
+
+test('a session that never wrote a status line leaves no line', () => {
+  reset();
+  const base = { sessionId: 's-7', event: 'Stop', lastMessage: 'Added the page.' };
+  assert.equal(logTransition({ ...base, previous: { state: 'working', reason: 'prompt' }, next: { state: 'needs-you', reason: 'undeclared' } }), false);
+  assert.equal(fs.existsSync(getLogPath()), false);
+  assert.equal(logTransition({ ...base, previous: { state: 'working', reason: 'prompt' }, next: { state: 'done', reason: 'declared', declares: true } }), true);
+  assert.equal(logTransition({ ...base, previous: { state: 'done', reason: 'declared', declares: true }, next: { state: 'working', reason: 'prompt' } }), true, 'a prompt says nothing about lines, the file does');
+});
+
+test('removeLog takes both log files and leaves the state files', () => {
+  reset();
+  const dir = path.dirname(getLogPath());
+  fs.mkdirSync(dir, { recursive: true });
+  for (const f of ['log.jsonl', 'log.1.jsonl', 's-1.json']) fs.writeFileSync(path.join(dir, f), '{}');
+  removeLog();
+  assert.deepEqual(fs.readdirSync(dir), ['s-1.json']);
+  reset();
+  removeLog(); // nothing there: no throw
 });
 
 // --- audit ---

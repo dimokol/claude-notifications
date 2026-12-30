@@ -112,6 +112,10 @@ function selfDestruct({ home = os.homedir(), wrapperDir = __dirname } = {}) {
 
   // 2. Focus-state cache.
   try { fs.rmSync(path.join(home, '.claude', 'focus-state'), { recursive: true, force: true }); } catch (_) {}
+  //    And the log of lib/attention-log.js. The state files next to it are shared with other tools.
+  for (const name of ['log.jsonl', 'log.1.jsonl']) {
+    try { fs.rmSync(path.join(home, '.claude-shared', 'session-attention', name), { force: true }); } catch (_) {}
+  }
 
   // 3. Windows: protocol handler + bundled click launcher.
   if (process.platform === 'win32') {

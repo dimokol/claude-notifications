@@ -276,7 +276,7 @@ var require_attention_state = __commonJS({
     var path2 = require("path");
     var SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
     var CARRY_OVER = ["cwd", "configDir", "claudePid", "shellPid", "transcriptPath"];
-    var STICKY = ["openAsk", "ask", "asks", "mail", "declares"];
+    var STICKY = ["openAsk", "ask", "asks", "mail", "declares", "shells"];
     var NOTIFY_STATES = /* @__PURE__ */ new Set(["needs-you", "done"]);
     var STOP_REASONS = /* @__PURE__ */ new Set(["stop", "raised", "undeclared", "declared", "left-open", "peer-gone", "stale"]);
     function getAttentionDir() {
@@ -334,6 +334,7 @@ var require_attention_state = __commonJS({
     function shouldNotifyTransition(previous, next) {
       if (!next || !NOTIFY_STATES.has(next.state)) return false;
       if (previous && previous.openAsk && next.openAsk && STOP_REASONS.has(next.reason)) {
+        if (!next.declares) return !next.quiet && !(previous.state === "needs-you" && STOP_REASONS.has(previous.reason));
         if (!previous.asks || !next.asks) return false;
         return !previous.asks.some((q) => next.asks.some((n) => n.text === q.text));
       }
@@ -427,6 +428,7 @@ var require_attention_log = __commonJS({
     function logTransition2({ sessionId, previous, next, event, cwd, transcriptPath, lastMessage, now = Date.now(), maxBytes = MAX_BYTES }) {
       try {
         if (!sessionId || !markChanged(previous, next)) return false;
+        if (!next.declares && !(previous && previous.declares)) return false;
         const entry = {
           ts: new Date(now).toISOString(),
           sessionId,
@@ -454,7 +456,10 @@ var require_attention_log = __commonJS({
         return false;
       }
     }
-    module2.exports = { getLogPath, sessionTitle, markChanged, logTransition: logTransition2, MAX_BYTES, TAIL_CHARS };
+    function removeLog() {
+      for (const name of ["log.jsonl", "log.1.jsonl"]) fs2.rmSync(path2.join(getAttentionDir(), name), { force: true });
+    }
+    module2.exports = { getLogPath, sessionTitle, markChanged, logTransition: logTransition2, removeLog, MAX_BYTES, TAIL_CHARS };
   }
 });
 
@@ -487,6 +492,7 @@ var require_declared_status = __commonJS({
     var ASKED_ELSEWHERE = /(^|; )your (\w+ )?(answers?|go|ok|okay|reply|decisions?|choices?|picks?|call|word|yes)\b.*\b(tab|session)\b/i;
     var ASKS = /\?(?![\w=&./?])/;
     var ENDS_WITH_QUESTION = /\?[\s*_)"'`\u201d]*$/;
+    var NEAR_END = 600;
     var QUESTION_MARKER = /^[\s*_#>-]*\u2753|\?[\s*_)"'`\u201d(]*(i['\u2019]?d? recommend|i['\u2019]d (say|let|go|do|pick|keep|leave|wait)\b|recommended\b|my pick\b|\u27a1)/i;
     var NUMBERED = /^[\s*_]*\d+[.)]/;
     var LABELLED = /^[^.?!]*\b((for|from) you|still open|one (more )?question|your (pick|call|choice))\b/i;
@@ -503,9 +509,9 @@ var require_declared_status = __commonJS({
       }
       return { status: "", what: "", ...declares ? earlierQuestions(withoutTip(all)) : { settled: "", canWait: "", body: withoutTip(all) } };
     }
-    function inCode(lines) {
+    function inCode(lines2) {
       let block = "";
-      return lines.map((line) => {
+      return lines2.map((line) => {
         const fence = FENCE.exec(line);
         if (!block) {
           if (fence) block = fence[1];
@@ -528,11 +534,21 @@ var require_declared_status = __commonJS({
       }).join("\n").trimEnd();
       return { ...said, body };
     }
-    function leftForHim(body, declared = false) {
+    function withoutCode(body) {
       const all = body.split("\n");
       const code = inCode(all);
-      const text = all.filter((_, i) => !code[i]).join("\n").trimEnd();
-      const lines = (t) => t.split("\n").map((l) => l.trim()).filter(Boolean);
+      return all.filter((_, i) => !code[i]).join("\n").trimEnd();
+    }
+    function lines(text) {
+      return text.split("\n").map((l) => l.trim()).filter(Boolean);
+    }
+    function askedNearEnd(body) {
+      const text = withoutCode(body);
+      const start = text.lastIndexOf("\n", text.length - NEAR_END) + 1;
+      return lines(text.slice(start)).reverse().find((l) => ENDS_WITH_QUESTION.test(unquoted(l)) || asksHim(unquoted(l))) || "";
+    }
+    function leftForHim(body, declared = false) {
+      const text = withoutCode(body);
       const lastParagraph = text.split(/\n\s*\n/).pop();
       const here = (l) => !declared || !IN_ANOTHER_TAB.test(l) || /\bhere\b/i.test(l);
       return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(unquoted(l)) && here(l)) || lines(text).find((l) => QUESTION_MARKER.test(unquoted(l)) && here(l)) || lines(text).find((l) => declared ? asksHim(unquoted(l)) && here(l) : ERRAND.test(l)) || "";
@@ -553,14 +569,14 @@ var require_declared_status = __commonJS({
       const before = [...line.slice(0, at).matchAll(/[.!][*_)"'`\u201d]*\s+/g)].pop();
       return before ? line.slice(before.index + before[0].length) : line;
     }
-    module2.exports = { parseStatus, leftForHim, askedHere, questionPart, ASKS, ASKED_ELSEWHERE };
+    module2.exports = { parseStatus, leftForHim, askedHere, askedNearEnd, questionPart, ASKS, ASKED_ELSEWHERE };
   }
 });
 
 // lib/stop-classifier.js
 var require_stop_classifier = __commonJS({
   "lib/stop-classifier.js"(exports2, module2) {
-    var { parseStatus, leftForHim, askedHere, questionPart, ASKS, ASKED_ELSEWHERE } = require_declared_status();
+    var { parseStatus, leftForHim, askedHere, askedNearEnd, questionPart, ASKS, ASKED_ELSEWHERE } = require_declared_status();
     var MAX_DETAIL = 120;
     var MAX_ASKS = 20;
     var AGENT_CHAT_POST = "mcp__agent-chat__post";
@@ -754,6 +770,11 @@ var require_stop_classifier = __commonJS({
     function askOf(body) {
       return leftForHim(body, true) || body.split("\n").reverse().find((l) => ASKS.test(l)) || leftForHim(body) || firstLine(body) || "needs you";
     }
+    function runningShells(payload, before) {
+      const was = Array.isArray(before) ? before : [];
+      const tasks = payload && Array.isArray(payload.background_tasks) ? payload.background_tasks : [];
+      return tasks.filter((t) => t && t.type === "shell" && t.id).map(({ id }) => ({ id, old: was.some((s) => s && s.id === id && s.old) }));
+    }
     function classifyStop(payload, entries, opts = {}) {
       const p = payload && typeof payload === "object" ? payload : {};
       const msg = typeof p.last_assistant_message === "string" ? p.last_assistant_message : "";
@@ -762,9 +783,15 @@ var require_stop_classifier = __commonJS({
       const { status, what, body } = reply;
       const declares = !!(opts.declares || status);
       const result = (state, reason, detail, more) => ({ state, reason, detail: cap(detail), ...declares && { declares }, ...more });
+      const old = new Set(declares ? [] : (opts.shells || []).filter((s) => s.old).map((s) => s.id));
+      const tasks = (Array.isArray(p.background_tasks) ? p.background_tasks : []).filter((t) => !(t && old.has(t.id)));
+      const crons = Array.isArray(p.session_crons) ? p.session_crons : [];
+      const mail = opts.mail || pendingMail(turn);
       const before = carriedAsks(msg, turn, { ...opts, declares });
-      const asks = afterReply(before, reply, askIn(reply));
-      const needsHim = (reason, text, open) => result("needs-you", reason, text, { openAsk: true, ask: text, asks: open.slice(-MAX_ASKS) });
+      const own = askIn(reply) || (declares ? "" : askedNearEnd(body));
+      const asks = afterReply(before, reply, own);
+      const quiet = !declares && !own && tasks.length + crons.length + mail.length > 0;
+      const needsHim = (reason, text, open) => result("needs-you", reason, text, { openAsk: true, ask: text, asks: open.slice(-MAX_ASKS), ...quiet && { quiet } });
       if (asks.length > 0) {
         const { text } = asks[asks.length - 1];
         const older = reply.settled ? [] : before;
@@ -773,19 +800,16 @@ var require_stop_classifier = __commonJS({
       }
       if (!status && declares) return needsHim("undeclared", firstLine(body), [question(firstLine(body))]);
       const waiting = (reason, detail, more) => result("waiting", reason, detail, more);
-      const tasks = Array.isArray(p.background_tasks) ? p.background_tasks : [];
-      const crons = Array.isArray(p.session_crons) ? p.session_crons : [];
       if (tasks.length > 0 || crons.length > 0) {
         const first = tasks.find((t) => t && t.description) || crons.find((c) => c && (c.prompt || c.description));
         return waiting("background", what || (first ? first.description || first.prompt : ""));
       }
       if (status === "done") return result("done", "declared", firstLine(body));
-      const mail = opts.mail || pendingMail(turn);
       if (mail.length > 0) return waiting("peer", what || `reply from ${mail[mail.length - 1].to}`);
       if (status === "waiting") return waiting("said", what, ASKED_ELSEWHERE.test(what) && { elsewhere: true });
       return result("needs-you", "undeclared", firstLine(body));
     }
-    module2.exports = { classifyStop, savedAsks, asksNow: asksNow2, pendingMail, entryOrigin, MAX_DETAIL };
+    module2.exports = { classifyStop, runningShells, savedAsks, asksNow: asksNow2, pendingMail, entryOrigin, MAX_DETAIL };
   }
 });
 
@@ -878,14 +902,16 @@ var { readTurnEntries } = require_transcript_turn();
   const cwd = typeof input.cwd === "string" ? input.cwd : projectDir;
   const transcriptPath = typeof input.transcript_path === "string" ? input.transcript_path : void 0;
   const next = { state: "working", reason: "prompt" };
-  const was = fromHim ? null : readAttentionState(sessionId);
-  const asks = was && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { since: Date.parse(was.updatedAt) }) : []) : null;
+  const was = readAttentionState(sessionId);
+  const asks = !fromHim && was && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { since: Date.parse(was.updatedAt) }) : []) : null;
   const open = (asks || []).map((q) => q.text);
   const res = writeAttentionState(sessionId, {
     ...next,
     openAsk: fromHim ? false : asks ? open.length > 0 : void 0,
     ask: fromHim ? "" : asks ? open[open.length - 1] || "" : void 0,
     asks: fromHim ? [] : asks || void 0,
+    // What runs now is older than this prompt (lib/stop-classifier.js).
+    shells: fromHim && was && Array.isArray(was.shells) ? was.shells.map((s) => ({ ...s, old: true })) : void 0,
     cwd,
     configDir: process.env.CLAUDE_CONFIG_DIR || void 0,
     transcriptPath

@@ -141,7 +141,14 @@ test('selfDestruct cleans every profile + focus-state + wrapper dir', () => {
   fs.mkdirSync(path.join(home, '.claude/focus-state/abc123'), { recursive: true });
   fs.writeFileSync(path.join(home, '.claude/focus-state/abc123/signal'), '{}');
 
+  // The log with the ends of replies goes. The rest of the folder is shared with other tools.
+  const shared = path.join(home, '.claude-shared/session-attention');
+  fs.mkdirSync(shared, { recursive: true });
+  for (const f of ['log.jsonl', 'log.1.jsonl', 's-1.json']) fs.writeFileSync(path.join(shared, f), '{}');
+
   selfDestruct({ home, wrapperDir });
+
+  assert.deepEqual(fs.readdirSync(shared), ['s-1.json']);
 
   // Default profile: foreign hook preserved, ours gone, permissions kept.
   const def = readJson(path.join(home, '.claude/settings.json'));

@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.14.2] - 2026-12-30
+
+For sessions without `Status:` lines. Nothing changes for the ones that write them.
+
+### Fixed
+- **A finished turn could stay silent next to background work.** Claude Code's own notice came a minute later, and not at all while an agent was still running. Three cases notify right away again:
+  - Claude had asked you something, a background agent reported back, and Claude finished. Silent since 3.11.0.
+  - A question had another paragraph below it. Silent since 3.11.0.
+  - A dev server that Claude had started was still running. Silent since 3.9.0. A background command from before your last message no longer counts as something Claude waits for. One started since then still does.
+
+### Changed
+- **The log of tab marks is only written for sessions with `Status:` lines.** Since 3.11.0 it also kept the last 300 characters of everyone else's replies, in `~/.claude-shared/session-attention/log.jsonl`. It never left your machine. Uninstalling now deletes it.
+
 ## [3.14.1] - 2026-12-29
 
 For sessions that end their replies with a `Status:` line, on Windows.

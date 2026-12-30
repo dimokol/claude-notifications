@@ -42,6 +42,7 @@ function getWrapperPaths() {
 }
 const { playSound, playSoundFile, resolveSoundPath, discoverSystemSounds } = require('./lib/sounds');
 const { sweepStaleWaits } = require('./lib/stale-waits');
+const { removeLog } = require('./lib/attention-log');
 const { createSettledCheck, CHECK_MS } = require('./lib/settled-while-working');
 
 const POLL_MS = 400;
@@ -1039,6 +1040,13 @@ async function cmdUninstall(context, log) {
     log.appendLine(`Uninstall: state dir removed (${stateDir})`);
   } catch (e) {
     log.appendLine(`Uninstall: state dir removal failed — ${e.message}`);
+  }
+
+  try {
+    removeLog();
+    log.appendLine('Uninstall: session log removed');
+  } catch (e) {
+    log.appendLine(`Uninstall: session log removal failed: ${e.message}`);
   }
 
   vscode.window.showInformationMessage(

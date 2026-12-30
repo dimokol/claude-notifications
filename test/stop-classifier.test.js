@@ -182,8 +182,11 @@ test('a question he is asked in a numbered list, or after a label, counts wherev
     '1. The dialog says "Delete 24 folders?" now.',
   ];
   for (const m of none) assert.equal(mark(`${m}\n\nThe tests run.\n\nStatus: waiting on CI`, [human()], task), 'waiting/background', m);
-  // Sessions that never wrote a status line keep the marks they had.
-  assert.equal(mark(real[0][0] + '\n\nThe tests run.', [human()], task), 'waiting/background');
+  // Sessions that never wrote a status line: near the end of the reply only.
+  for (const [m] of real.slice(0, 2)) {
+    assert.equal(mark(`${m}\n\nThe tests run.`, [human()], task), 'needs-you/undeclared', m);
+    assert.equal(mark(`${m}\n\n${'The tests run. '.repeat(50)}`, [human()], task), 'waiting/background', m);
+  }
 });
 
 test('"waiting on" with nothing asked is not marked', () => {

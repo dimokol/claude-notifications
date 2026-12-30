@@ -102,6 +102,12 @@ function selfDestruct({ home = os.homedir(), wrapperDir = __dirname } = {}) {
     fs.rmSync(path.join(home, ".claude", "focus-state"), { recursive: true, force: true });
   } catch (_) {
   }
+  for (const name of ["log.jsonl", "log.1.jsonl"]) {
+    try {
+      fs.rmSync(path.join(home, ".claude-shared", "session-attention", name), { force: true });
+    } catch (_) {
+    }
+  }
   if (process.platform === "win32") {
     try {
       const { spawnSync } = require("child_process");
