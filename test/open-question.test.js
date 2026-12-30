@@ -65,8 +65,9 @@ test('a wake-up under an open question tells the session how to take it back', (
   // Terminal Resume keeps the mark while it works.
   assert.deepEqual([s.state().state, s.state().openAsk], ['working', true]);
 
-  // A second wake-up before the reply still knows the question.
-  assert.match(s.prompt(PEER, 'peer'), /Are you using the Pixel at the moment\?/);
+  // A second wake-up says nothing new, and the question is still known.
+  assert.equal(s.prompt(PEER, 'peer'), '');
+  assert.deepEqual([s.state().openAsk, s.state().ask], [true, 'Are you using the Pixel at the moment?']);
 
   const kept = s.reply('TestsLane tries again.\n\nStatus: waiting on TestsLane');
   assert.deepEqual([kept.state, kept.openAsk], ['needs-you', true]);
@@ -95,6 +96,40 @@ test('a question 3.12 kept without a mark gets it at the next wake-up', () => {
   writeAttentionState('oq-10', { state: 'waiting', reason: 'said', detail: 'CI', declares: true, ask: 'Keep it?', asks: [{ text: 'Keep it?', holds: false }] });
   assert.match(s.prompt(TASK, 'task-notification'), /Keep it\?/);
   assert.equal(s.state().openAsk, true);
+});
+
+test('a woken session is told once per question', () => {
+  // 2026-12-30: 276 of 479 reminders in two days repeated the one before.
+  const s = session('oq-20');
+  const wake = () => s.prompt(TASK, 'task-notification');
+  s.prompt('build it');
+  s.reply('Are you using the Pixel?\n\nStatus: needs you');
+  assert.match(wake(), /Pixel/);
+  assert.equal(s.reply('Two tests left.\n\nStatus: waiting on the tests').state, 'needs-you');
+  assert.equal(wake(), '', 'the same question');
+  assert.equal(s.state().openAsk, true, 'the mark stays');
+  // A new question brings all of them back: "Settled:" would close both.
+  s.reply('May I delete the 24 folders?\n\nStatus: needs you');
+  const both = wake();
+  assert.match(both, /Pixel/);
+  assert.match(both, /24 folders/);
+  assert.equal(wake(), '');
+  // He writes, and the session asks the same again: that is a new question.
+  s.prompt('not yet');
+  s.reply('Are you using the Pixel?\n\nStatus: needs you');
+  assert.match(wake(), /Pixel/);
+});
+
+test('a question that was settled and asked again is told again', () => {
+  const s = session('oq-21');
+  const wake = () => s.prompt(TASK, 'task-notification');
+  s.prompt('build it');
+  s.reply('Are you using the Pixel?\n\nStatus: needs you');
+  assert.match(wake(), /Pixel/);
+  s.reply('Our own script.\n\nSettled: the Pixel\nStatus: waiting on the tests');
+  assert.equal(wake(), '');
+  s.reply('Are you using the Pixel?\n\nStatus: needs you');
+  assert.match(wake(), /Pixel/);
 });
 
 test('his own reply prints nothing and closes the question', () => {
@@ -142,7 +177,7 @@ test('"Can wait" keeps the mark when the wake-up beats the Stop hook', () => {
   s.reply('Are you using the Pixel?\n\nStatus: needs you');
   s.prompt(TASK, 'task-notification');
   s.add({ type: 'assistant', message: { content: [{ type: 'text', text: 'On it.\n\nCan wait: the Pixel\nStatus: waiting on TestsLane' }] } });
-  assert.match(s.prompt(TASK, 'task-notification'), /Are you using the Pixel\?/);
+  assert.equal(s.prompt(TASK, 'task-notification'), '', 'told already');
   assert.deepEqual([s.state().openAsk, s.state().ask], [true, 'Are you using the Pixel?']);
 });
 

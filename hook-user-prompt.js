@@ -67,11 +67,15 @@ const { isComplaint, saveCase } = require('./lib/mark-case');
   const was = readAttentionState(sessionId);
   const asks = !fromHim && was && was.declares ? asksNow(was, transcriptPath ? readTurnEntries(transcriptPath, { since: Date.parse(was.updatedAt) }) : []) : null;
   const open = (asks || []).map(q => q.text);
+  // Told once per question: of 479 reminders in two days 276 had nothing new (2026-12-30).
+  const told = (was && was.told) || [];
+  const remind = open.some(q => !told.includes(q));
   const res = writeAttentionState(sessionId, {
     ...next,
     openAsk: fromHim ? false : asks ? open.length > 0 : undefined,
     ask: fromHim ? '' : asks ? open[open.length - 1] || '' : undefined,
     asks: fromHim ? [] : asks || undefined,
+    told: fromHim ? [] : asks ? open : undefined,
     // What runs now is older than this prompt (lib/stop-classifier.js).
     shells: fromHim && was && Array.isArray(was.shells) ? was.shells.map(s => ({ ...s, old: true })) : undefined,
     cwd,
@@ -93,7 +97,7 @@ const { isComplaint, saveCase } = require('./lib/mark-case');
     logSameQuestion({ sessionId, transcriptPath, cwd, found, now: startedAt });
     tell(sharedNote(found, chatNameOf(found.id)));
   }
-  if (open.length > 0) {
+  if (remind) {
     const additionalContext = `This tab is marked "needs you", because the user hasn't answered: ${open.slice(-5).map(q => `"${q || 'your earlier question'}"`).join(', ')}${open.length > 5 ? ` and ${open.length - 5} older` : ''}. ` +
       'The mark stays until they do, also while you go on without the answer. If it was answered somewhere else, or no longer matters, write "Settled: <the question>" ' +
       'on a line of its own as soon as you know, before you go on with the work. Once is enough.' +
