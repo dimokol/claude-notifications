@@ -129,6 +129,8 @@ test('nothing is said when it would only cost a turn', () => {
   assert.equal(lead.hears('how is it going?'), '', 'nothing was asked here');
   lead.replies(CONES_A);
   assert.doesNotMatch(lead.hears('<task-notification>\n<task-id>x</task-id>\n</task-notification>', 'task-notification'), /Start page/, 'a wake-up is no answer');
+  assert.equal(lead.hears('why is there a needs you here?'), '', 'a complaint about the mark is no answer');
+  lead.replies(CONES_A);
   other.hears('B');
   assert.equal(lead.hears('2 B'), '', 'he answered there already');
 });

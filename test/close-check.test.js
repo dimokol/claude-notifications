@@ -103,6 +103,28 @@ test('its PR: merged is closed, under review is someone else\'s, green and open 
   assert.deepEqual(await leftOpen(t(), { gh: async () => null }), { on: 'him', detail: 'couldn\'t check PR #7' });
 });
 
+test('a PR the closing reply names is not forgotten', async () => {
+  // 2026-12-30: two PRs parked until a release, both named in the reply, "Status: done".
+  const url = 'https://github.com/o/r/pull/7';
+  const t = transcript(...prEntries(url));
+  const open = ghPr({ state: 'OPEN', isDraft: false, reviewDecision: 'APPROVED', statusCheckRollup: [] });
+  const left = { on: 'him', detail: 'PR #7 is still open' };
+  assert.equal(await leftOpen(t, { ...open, reply: `Left for after the release: merging ${url}.\n\nStatus: done` }), null);
+  assert.equal(await leftOpen(t, { ...open, reply: 'PR #7 waits for the release.\n\nStatus: done' }), null);
+  assert.equal(await leftOpen(t, { gh: async () => null, reply: 'PR #7 waits for the release.' }), null);
+  // Not named, or another number.
+  assert.deepEqual(await leftOpen(t, { ...open, reply: 'All finished.\n\nStatus: done' }), left);
+  assert.deepEqual(await leftOpen(t, { ...open, reply: 'PR #70 and issue 7 are closed. https://github.com/o/r/pull/71' }), left);
+  // One of two.
+  const both = transcript(...prEntries(url), ...prEntries('https://github.com/o/r/pull/8'));
+  assert.deepEqual(await leftOpen(both, { ...open, reply: 'PR #7 waits for the release.' }), { on: 'him', detail: 'PR #8 is still open' });
+  // What isn't pushed yet is lost with the tab, named or not.
+  const dir = repo();
+  fs.writeFileSync(path.join(dir, 'a.txt'), '2');
+  assert.deepEqual(await leftOpen(transcript(edit(path.join(dir, 'a.txt')), ...prEntries(url)), { ...open, reply: 'PR #7 waits for the release, a.txt is not committed.' }),
+    { on: 'him', detail: '1 uncommitted file in proj' });
+});
+
 test('prWaitsOn: CI running is someone else, CI failing or changes requested is his', () => {
   assert.equal(prWaitsOn({ statusCheckRollup: [{ status: 'IN_PROGRESS' }] }), 'other');
   assert.equal(prWaitsOn({ statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE' }], reviewDecision: 'REVIEW_REQUIRED' }), 'him');

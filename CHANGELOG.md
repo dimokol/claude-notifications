@@ -1,6 +1,21 @@
 # Changelog
 
-## [3.15.0] - unreleased
+## [3.16.0] - 2026-12-30
+
+For sessions that end their replies with a `Status:` line.
+
+### Added
+- **Your complaint about a mark is saved as a test.** When you write something like "why is there a needs you here?", the hook saves your message, the mark, the reply it came from and the marks of your other open tabs in `~/.claude-shared/session-attention/cases/`. It keeps no tool output, uses no tokens and sends nothing. `node scripts/replay-attention.js --cases` runs the saved cases against the version you have checked out. Uninstalling deletes them.
+- **A short list of the marks that look wrong.** `node scripts/attention-audit.js --wrong` reads the log and names a mark that came from the close check or the two-hour limit, a mark that went off and came back more than three times in one tab on one day, and an open tab whose status line says something else. It runs only when you start it.
+
+### Changed
+- **The log of the marks reaches back a week.** With many tabs open, 2 MB was full after three days. Each of the two files now holds 5 MB.
+
+### Fixed
+- **A finished session keeps its done mark when it names the pull requests it leaves open.** The check after `Status: done` marked every open pull request of the session as forgotten, also those the reply said were parked until a release. It still marks one the reply doesn't name, and uncommitted files, unpushed commits and leftover worktrees.
+- **A complaint about a mark no longer counts as an answer to pass on.** With two tabs on the same question, the session was told to pass your complaint on to the other one.
+
+## [3.15.0] - 2026-12-30
 
 For sessions that end their replies with a `Status:` line.
 

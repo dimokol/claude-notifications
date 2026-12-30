@@ -353,7 +353,7 @@ var require_attention_log = __commonJS({
     var fs2 = require("fs");
     var path2 = require("path");
     var { getAttentionDir } = require_attention_state();
-    var MAX_BYTES = 2 * 1024 * 1024;
+    var MAX_BYTES = 5 * 1024 * 1024;
     var TAIL_CHARS = 300;
     var TITLE_CHARS = 80;
     var SCAN_BYTES = 256 * 1024;
@@ -399,7 +399,7 @@ var require_attention_log = __commonJS({
       const one = text.replace(/\s+/g, " ").trim();
       return one.length > max ? one.slice(0, max - 1) + "\u2026" : one;
     }
-    function sessionTitle(transcriptPath) {
+    function sessionTitle2(transcriptPath) {
       if (typeof transcriptPath !== "string" || !transcriptPath) return "";
       const tail = parseLines(readChunk(transcriptPath, true));
       for (let i = tail.length - 1; i >= 0; i--) {
@@ -425,16 +425,18 @@ var require_attention_log = __commonJS({
       if (!previous) return true;
       return previous.state !== next.state || previous.reason !== next.reason;
     }
-    function logTransition2({ sessionId, previous, next, event, cwd, transcriptPath, lastMessage, now = Date.now(), maxBytes = MAX_BYTES }) {
+    function logTransition2({ sessionId, previous, next, event, him, cwd, transcriptPath, lastMessage, now = Date.now(), maxBytes = MAX_BYTES }) {
       try {
         if (!sessionId || !markChanged(previous, next)) return false;
         if (!next.declares && !(previous && previous.declares)) return false;
         const entry = {
           ts: new Date(now).toISOString(),
           sessionId,
-          title: sessionTitle(transcriptPath),
+          title: sessionTitle2(transcriptPath),
           project: cwd || "",
           event: event || "",
+          ...him && { him },
+          // the user wrote, not a peer or a task
           from: previous ? `${previous.state}/${previous.reason || ""}` : "",
           to: `${next.state}/${next.reason || ""}`,
           state: next.state,
@@ -464,7 +466,7 @@ var require_attention_log = __commonJS({
         append({
           ts: new Date(now).toISOString(),
           sessionId,
-          title: sessionTitle(transcriptPath),
+          title: sessionTitle2(transcriptPath),
           project: cwd || "",
           event: "SameQuestion",
           other: found.id,
@@ -477,9 +479,10 @@ var require_attention_log = __commonJS({
       }
     }
     function removeLog() {
+      fs2.rmSync(path2.join(getAttentionDir(), "cases"), { recursive: true, force: true });
       for (const name of ["log.jsonl", "log.1.jsonl"]) fs2.rmSync(path2.join(getAttentionDir(), name), { force: true });
     }
-    module2.exports = { getLogPath, sessionTitle, markChanged, logTransition: logTransition2, logSameQuestion: logSameQuestion2, removeLog, MAX_BYTES, TAIL_CHARS };
+    module2.exports = { getLogPath, sessionTitle: sessionTitle2, markChanged, logTransition: logTransition2, logSameQuestion: logSameQuestion2, removeLog, MAX_BYTES, TAIL_CHARS };
   }
 });
 
@@ -1036,7 +1039,7 @@ var require_stop_classifier = __commonJS({
       if (status === "waiting") return waiting("said", what, ASKED_ELSEWHERE.test(what) && { elsewhere: true });
       return result("needs-you", "undeclared", firstLine(body));
     }
-    module2.exports = { classifyStop, runningShells, savedAsks, asksNow: asksNow2, pendingMail, entryOrigin, MAX_DETAIL };
+    module2.exports = { classifyStop, runningShells, savedAsks, asksNow: asksNow2, pendingMail, entryOrigin, assistantText, MAX_DETAIL };
   }
 });
 
@@ -1060,7 +1063,7 @@ var require_transcript_turn = __commonJS({
       }
       return out;
     }
-    function readTurnEntries2(transcriptPath, { chunkBytes = DEFAULT_CHUNK, maxBytes = DEFAULT_MAX, since } = {}) {
+    function readTurnEntries2(transcriptPath, { chunkBytes = DEFAULT_CHUNK, maxBytes = DEFAULT_MAX, since, answered = false } = {}) {
       let fd;
       try {
         fd = fs2.openSync(transcriptPath, "r");
@@ -1070,6 +1073,7 @@ var require_transcript_turn = __commonJS({
           const buf = Buffer.alloc(window);
           fs2.readSync(fd, buf, 0, window, size - window);
           const entries = parseLines(buf.toString("utf8"), window < size);
+          if (answered) entries.length = entries.findLastIndex((e) => e && !e.isSidechain && (e.type === "assistant" || e.type === "system")) + 1;
           for (let i = entries.length - 1; i >= 0; i--) {
             if (entryOrigin(entries[i]) === "human") return entries.slice(i);
           }
@@ -1090,18 +1094,147 @@ var require_transcript_turn = __commonJS({
   }
 });
 
+// lib/handoff.js
+var require_handoff = __commonJS({
+  "lib/handoff.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var os = require("os");
+    var path2 = require("path");
+    function handedOffAt(sessionId) {
+      if (typeof sessionId !== "string" || sessionId.length < 8) return 0;
+      const dir = path2.join(os.homedir(), ".claude-shared", "state", "handoffs", "acks");
+      let at = 0;
+      try {
+        for (const name of fs2.readdirSync(dir)) {
+          if (name.endsWith(`-${sessionId.slice(0, 8)}.json`)) at = Math.max(at, fs2.statSync(path2.join(dir, name)).mtimeMs);
+        }
+      } catch (_) {
+      }
+      return at;
+    }
+    module2.exports = { handedOffAt };
+  }
+});
+
+// lib/mark-case.js
+var require_mark_case = __commonJS({
+  "lib/mark-case.js"(exports2, module2) {
+    var fs2 = require("fs");
+    var path2 = require("path");
+    var { getAttentionDir, readAttentionState: readAttentionState2 } = require_attention_state();
+    var { classifyStop, assistantText, entryOrigin } = require_stop_classifier();
+    var { readTurnEntries: readTurnEntries2 } = require_transcript_turn();
+    var { openSessions } = require_peer_status();
+    var { handedOffAt } = require_handoff();
+    var NAMED = /["'\u201c\u2018]?\bneeds? (you|me)\b|\b(the|an?|have|had|this|leave|left|shows?) ["']?(!|x|\u26a0)["']?(?= |\?|$)|(^|\s)["']?(!|x|\u26a0)["']? (icon|mark|sign)\b|\b(tab|needs[- ]you) (icon|mark|sign|alert)\b|\bwrong mark\b|\btab (is )?(both |still )?done\b/gi;
+    var DOUBTED = /\bwhy\b|\bstill\b|\bwrong(ly)?\b|\bshould(n.?t| not)\b|\bagain\b|\bmarked\b|\binstead\b|\bsays\b|\bmiss\b|\bfix (this|it)\b|\bdid we\b/gi;
+    var NEAR = 120;
+    var MAX_SAID = 2500;
+    var FROM_REPLY = /* @__PURE__ */ new Set(["stop", "raised", "undeclared", "declared", "background", "peer", "said"]);
+    function getCasesDir() {
+      return path2.join(getAttentionDir(), "cases");
+    }
+    function isComplaint2(text) {
+      if (typeof text !== "string" || text.length > MAX_SAID) return false;
+      const doubts = [...text.matchAll(DOUBTED)].map((m) => m.index);
+      return [...text.matchAll(NAMED)].some((m) => doubts.some((at) => Math.abs(at - m.index) <= NEAR));
+    }
+    function slim(entries) {
+      const asked = /* @__PURE__ */ new Set();
+      const block = (b) => {
+        if (!b) return null;
+        if (b.type === "text") return { type: "text", text: b.text };
+        if (b.type === "tool_use" && b.name === "AskUserQuestion") {
+          asked.add(b.id);
+          return { type: b.type, id: b.id, name: b.name };
+        }
+        if (b.type === "tool_result") return { type: b.type, tool_use_id: asked.has(b.tool_use_id) ? b.tool_use_id : "", is_error: b.is_error };
+        return null;
+      };
+      return entries.filter((e) => e && !e.isSidechain && ["assistant", "user", "system", "attachment"].includes(e.type)).map((e) => {
+        const { type, subtype, timestamp, isMeta, isCompactSummary, origin, attachment, message } = e;
+        const content = message && message.content;
+        return {
+          type,
+          subtype,
+          timestamp,
+          isMeta,
+          isCompactSummary,
+          origin,
+          attachment: attachment && { type: attachment.type, origin: attachment.origin },
+          message: message && { content: Array.isArray(content) ? content.map(block).filter(Boolean) : content }
+        };
+      }).filter((e) => entryOrigin(e) || e.type === "system" && e.subtype === "stop_hook_summary" || e.message && e.message.content && e.message.content.length > 0);
+    }
+    function otherTabs(sessionId, sessions) {
+      return sessions().filter((s) => s.id && s.id !== sessionId).map(({ id, name }) => {
+        const s = readAttentionState2(id);
+        return s && { id, title: name || "", state: s.state, reason: s.reason, detail: s.detail };
+      }).filter(Boolean);
+    }
+    function saveCase2({ sessionId, said, was, title, cwd, transcriptPath, now = Date.now() }, sessions = openSessions) {
+      const entries = slim(transcriptPath ? readTurnEntries2(transcriptPath, { answered: true }) : []);
+      const reply = entries.map(assistantText).filter(Boolean).pop() || "";
+      const ts = new Date(now).toISOString();
+      const file = path2.join(getCasesDir(), `${ts.replace(/[:.]/g, "-")}-${sessionId.slice(0, 8)}.json`);
+      fs2.mkdirSync(getCasesDir(), { recursive: true });
+      fs2.writeFileSync(file, JSON.stringify({
+        v: 1,
+        ts,
+        sessionId,
+        title,
+        project: cwd || "",
+        said,
+        want: null,
+        mark: was,
+        reply,
+        handedOff: handedOffAt(sessionId),
+        tabs: otherTabs(sessionId, sessions),
+        entries
+      }, null, 1), { mode: 384 });
+      return file;
+    }
+    function readCases(dir = getCasesDir()) {
+      let names = [];
+      try {
+        names = fs2.readdirSync(dir).filter((n) => n.endsWith(".json")).sort();
+      } catch (_) {
+      }
+      return names.map((n) => {
+        try {
+          return { ...JSON.parse(fs2.readFileSync(path2.join(dir, n), "utf8")), file: path2.join(dir, n) };
+        } catch (_) {
+          return null;
+        }
+      }).filter(Boolean);
+    }
+    function replayCase({ mark, reply, entries, handedOff, want }) {
+      if (!mark || !FROM_REPLY.has(mark.reason)) return { now: null, result: "by hand" };
+      const tasks = mark.reason === "background" ? [{ description: mark.detail }] : [];
+      const { state } = classifyStop(
+        { last_assistant_message: reply, background_tasks: tasks, session_crons: [] },
+        entries,
+        { mail: mark.mail || [], shells: mark.shells, declares: !!mark.declares, openAsk: !!mark.openAsk, asks: mark.asks, handedOff }
+      );
+      return { now: state, result: !want ? "open" : state === want ? "right" : "wrong" };
+    }
+    module2.exports = { getCasesDir, isComplaint: isComplaint2, saveCase: saveCase2, readCases, replayCase, slim };
+  }
+});
+
 // hook-user-prompt.js
 var fs = require("fs");
 var path = require("path");
 var { getStateDir } = require_state_paths();
 var { advanceOnPrompt } = require_stage_dedup();
 var { readAttentionState, writeAttentionState } = require_attention_state();
-var { logTransition, logSameQuestion } = require_attention_log();
+var { logTransition, logSameQuestion, sessionTitle } = require_attention_log();
 var { shouldSkipForHost } = require_host_optout();
 var { asksNow } = require_stop_classifier();
 var { readTurnEntries } = require_transcript_turn();
 var { sameQuestionElsewhere, sharedNote } = require_same_question();
 var { chatNameOf } = require_peer_status();
+var { isComplaint, saveCase } = require_mark_case();
 (() => {
   if (shouldSkipForHost(process.env)) process.exit(0);
   const startedAt = Date.now();
@@ -1146,10 +1279,17 @@ var { chatNameOf } = require_peer_status();
     transcriptPath
   }, { now: startedAt });
   if (res.written) {
-    logTransition({ sessionId, previous: res.previous, next, event: "UserPromptSubmit", cwd, transcriptPath, now: startedAt });
+    logTransition({ sessionId, previous: res.previous, next, event: "UserPromptSubmit", him: fromHim, cwd, transcriptPath, now: startedAt });
+  }
+  const complains = fromHim && was && was.declares && isComplaint(input.prompt);
+  if (complains) {
+    try {
+      saveCase({ sessionId, said: input.prompt, was, title: sessionTitle(transcriptPath), cwd, transcriptPath, now: startedAt });
+    } catch (_) {
+    }
   }
   const tell = (additionalContext) => process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext } }));
-  const found = fromHim ? sameQuestionElsewhere(sessionId, was) : null;
+  const found = fromHim && !complains ? sameQuestionElsewhere(sessionId, was) : null;
   if (found) {
     logSameQuestion({ sessionId, transcriptPath, cwd, found, now: startedAt });
     tell(sharedNote(found, chatNameOf(found.id)));

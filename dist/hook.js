@@ -1933,7 +1933,7 @@ var require_stop_classifier = __commonJS({
       if (status === "waiting") return waiting("said", what, ASKED_ELSEWHERE.test(what) && { elsewhere: true });
       return result("needs-you", "undeclared", firstLine(body));
     }
-    module2.exports = { classifyStop: classifyStop2, runningShells: runningShells2, savedAsks: savedAsks2, asksNow, pendingMail: pendingMail2, entryOrigin, MAX_DETAIL };
+    module2.exports = { classifyStop: classifyStop2, runningShells: runningShells2, savedAsks: savedAsks2, asksNow, pendingMail: pendingMail2, entryOrigin, assistantText, MAX_DETAIL };
   }
 });
 
@@ -1943,7 +1943,7 @@ var require_attention_log = __commonJS({
     var fs2 = require("fs");
     var path2 = require("path");
     var { getAttentionDir } = require_attention_state();
-    var MAX_BYTES = 2 * 1024 * 1024;
+    var MAX_BYTES = 5 * 1024 * 1024;
     var TAIL_CHARS = 300;
     var TITLE_CHARS = 80;
     var SCAN_BYTES = 256 * 1024;
@@ -2015,7 +2015,7 @@ var require_attention_log = __commonJS({
       if (!previous) return true;
       return previous.state !== next.state || previous.reason !== next.reason;
     }
-    function logTransition2({ sessionId, previous, next, event, cwd, transcriptPath, lastMessage, now = Date.now(), maxBytes = MAX_BYTES }) {
+    function logTransition2({ sessionId, previous, next, event, him, cwd, transcriptPath, lastMessage, now = Date.now(), maxBytes = MAX_BYTES }) {
       try {
         if (!sessionId || !markChanged(previous, next)) return false;
         if (!next.declares && !(previous && previous.declares)) return false;
@@ -2025,6 +2025,8 @@ var require_attention_log = __commonJS({
           title: sessionTitle(transcriptPath),
           project: cwd || "",
           event: event || "",
+          ...him && { him },
+          // the user wrote, not a peer or a task
           from: previous ? `${previous.state}/${previous.reason || ""}` : "",
           to: `${next.state}/${next.reason || ""}`,
           state: next.state,
@@ -2067,6 +2069,7 @@ var require_attention_log = __commonJS({
       }
     }
     function removeLog() {
+      fs2.rmSync(path2.join(getAttentionDir(), "cases"), { recursive: true, force: true });
       for (const name of ["log.jsonl", "log.1.jsonl"]) fs2.rmSync(path2.join(getAttentionDir(), name), { force: true });
     }
     module2.exports = { getLogPath, sessionTitle, markChanged, logTransition: logTransition2, logSameQuestion, removeLog, MAX_BYTES, TAIL_CHARS };
@@ -2259,7 +2262,7 @@ var require_close_check = __commonJS({
       const pending = checks.some((c) => c.status && c.status !== "COMPLETED" || c.state === "PENDING" || c.state === "EXPECTED");
       return pending || pr.reviewDecision === "REVIEW_REQUIRED" ? "other" : "him";
     }
-    async function leftOpen2(transcriptPath, { git, gh, since = 0 } = {}) {
+    async function leftOpen2(transcriptPath, { git, gh, since = 0, reply = "" } = {}) {
       const runGit = git || ((args) => run("git", ["--no-optional-locks", ...args], 5e3));
       const runGh = gh || ((args) => run("gh", args, 8e3));
       const did = await collect(transcriptPath, since);
@@ -2306,17 +2309,20 @@ var require_close_check = __commonJS({
         }
       }
       for (const url of did.prs) {
-        const label = `PR #${url.split("/").pop()}`;
+        const number = url.split("/").pop();
+        const label = `PR #${number}`;
+        const named = new RegExp(`(#|/pull/)${number}\\b`).test(reply);
         const out = await runGh(["pr", "view", url, "--json", "state,isDraft,reviewDecision,statusCheckRollup"]);
         let pr = null;
         try {
           pr = JSON.parse(out);
         } catch (_) {
         }
-        if (!pr) mine.push(`couldn't check ${label}`);
-        else if (pr.state === "OPEN") {
+        if (!pr) {
+          if (!named) mine.push(`couldn't check ${label}`);
+        } else if (pr.state === "OPEN") {
           if (prWaitsOn(pr) === "other") others.push(`${label} waits on review or CI`);
-          else mine.push(`${label} is still open`);
+          else if (!named) mine.push(`${label} is still open`);
         }
       }
       if (others.length > 0 && mine.every((m) => m.startsWith("worktree "))) return { on: "other", detail: others.join(", ") };
@@ -2369,7 +2375,7 @@ var require_transcript_turn = __commonJS({
       }
       return out;
     }
-    function readTurnEntries2(transcriptPath, { chunkBytes = DEFAULT_CHUNK, maxBytes = DEFAULT_MAX, since } = {}) {
+    function readTurnEntries2(transcriptPath, { chunkBytes = DEFAULT_CHUNK, maxBytes = DEFAULT_MAX, since, answered = false } = {}) {
       let fd;
       try {
         fd = fs2.openSync(transcriptPath, "r");
@@ -2379,6 +2385,7 @@ var require_transcript_turn = __commonJS({
           const buf = Buffer.alloc(window);
           fs2.readSync(fd, buf, 0, window, size - window);
           const entries = parseLines(buf.toString("utf8"), window < size);
+          if (answered) entries.length = entries.findLastIndex((e) => e && !e.isSidechain && (e.type === "assistant" || e.type === "system")) + 1;
           for (let i = entries.length - 1; i >= 0; i--) {
             if (entryOrigin(entries[i]) === "human") return entries.slice(i);
           }
@@ -2637,7 +2644,7 @@ function xmlEsc(s) {
         if (!answered) next.lookup = "failed";
       }
       if (next.state === "done" && transcriptPath) {
-        const left = await leftOpen(transcriptPath, { since: handedOff }).catch(() => null);
+        const left = await leftOpen(transcriptPath, { since: handedOff, reply: hookInput.last_assistant_message }).catch(() => null);
         if (left) next = { ...next, state: left.on === "him" ? "needs-you" : "waiting", reason: left.on === "him" ? "left-open" : "pr", detail: left.detail.slice(0, 120) };
       }
     } else {
