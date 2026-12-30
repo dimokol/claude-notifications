@@ -60,7 +60,7 @@ test('parseStatus: anything else is no status', () => {
 
 test('needs you: marked, sticky, and its question is the detail', () => {
   assert.deepEqual(classifyStop(stop('Built.\n\nShould I push?\n\nStatus: needs you'), []),
-    { state: 'needs-you', reason: 'stop', detail: 'Should I push?', declares: true, openAsk: true, ask: 'Should I push?', asks: [{ text: 'Should I push?', holds: true }] });
+    { state: 'needs-you', reason: 'stop', detail: 'Should I push?', declares: true, openAsk: true, ask: 'Should I push?', asks: [{ text: 'Should I push?', holds: true, parts: ['Should I push?'] }] });
   assert.equal(classifyStop(stop('Here is the page.\nMore.\n\nStatus: needs you'), []).detail, 'Here is the page.');
   assert.equal(mark('Your call.\n\nStatus: needs you', [], task), 'needs-you/stop', 'beats a running task');
 });
@@ -598,4 +598,15 @@ test('pendingMail: a failed send is not waiting, an unreadable wake-up clears, r
   assert.equal(pendingMail([human(), postAs('p1', 'x'), peerWake()]).length, 0);
   const turn = [human(), postAs('p1', 'x'), result('p1', '{"message_id":"m"}')];
   assert.deepEqual(pendingMail(turn, pendingMail(turn)).map(m => m.id), ['p1']);
+});
+
+test('an ok to close the tab is not something he has to do', () => {
+  // 2026-12-29: "Nothing else is open here." under this line showed needs-you until he asked about it 18 hours later.
+  const offer = "Nothing else is open here. Reply ok and I'll close this session.";
+  for (const l of ['ok to close this tab', 'your ok to close this session', 'okay to close the tab.']) assert.equal(mark(`${offer}\n\nStatus: needs you: ${l}`), 'done/declared', l);
+  // Anything else in the line, a question above it or an older one keeps the mark.
+  for (const l of ['guard on the Windows PC too (yes or no), and ok to close this tab', 'ok to close PR #12', 'ok to close this tab and push', 'ok to delete this session']) assert.equal(mark(`${offer}\n\nStatus: needs you: ${l}`), 'needs-you/stop', l);
+  assert.equal(mark(`${offer}\n\nStatus: needs you`), 'needs-you/stop');
+  assert.equal(mark(`1. Do you want it on the PC too?\n\n${offer}\n\nStatus: needs you: ok to close this tab`), 'needs-you/raised');
+  assert.equal(mark(`${offer}\n\nStatus: needs you: ok to close this tab`, [human(), said('Pick one.\n\nStatus: needs you: A or B'), stopped(), peerWake()]), 'needs-you/stop');
 });

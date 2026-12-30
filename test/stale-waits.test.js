@@ -22,6 +22,17 @@ test('a wait nothing can end turns to needs-you after two hours, not before', as
   assert.deepEqual(await sweep(T + 2 * STALE_MS), [], 'raised once');
 });
 
+test('a wait that names a date stays quiet until that day', () => {
+  // 2026-12-29: "waiting on v2.0 reaching production (7 January)" was marked after two hours.
+  const now = new Date(2026, 11, 29, 13, 0).getTime();
+  const until = (text) => { const at = new Date(staleAt(now, text)); return at.getTime() === now + STALE_MS ? 'two hours' : `${at.getFullYear()}-${at.getMonth() + 1}-${at.getDate()} ${at.getHours()}`; };
+  for (const text of ['v2.0 reaching production (7 January)', 'the release, planned 7 Jan', 'the release on January 7th', 'the 2027-01-07 release']) assert.equal(until(text), '2027-1-7 0', text);
+  assert.equal(until('the release on 30 December'), '2026-12-30 0');
+  // The last of several dates. No date, one that is over, today, or one far away: two hours as before.
+  assert.equal(until('the tests on 2 January and the release on 7 January'), '2027-1-7 0');
+  for (const text of ['the release', 'an answer to the 3 December mail', 'the 29 December build', 'the 1 June event', 'question 5 may need Lee', '31 February', 'v2.0']) assert.equal(until(text), 'two hours', text);
+});
+
 test('a wait something can end, a closed session and any other state stay as they are', async () => {
   wait('w-2', { reason: 'background' });
   wait('w-3', { staleAt: staleAt(T) });

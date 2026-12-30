@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.15.0] - unreleased
+
+For sessions that end their replies with a `Status:` line.
+
+### Added
+- **A question asked in two tabs needs one answer.** When you answer a question that another open tab is waiting with too, the session you answered is told which tab that is, so it can pass your words on. It's told about one tab at most, and only when the two questions share the words that say what they are about. The extension itself sends nothing and wakes nobody. To switch it off, put an empty file named `same-question-off` into `~/.claude-shared/session-attention/`.
+
+### Fixed
+- **`Status: needs you: ok to close this tab` counts as done.** A finished session that only offered to close kept its tab marked. If the line asks for anything else too, the mark stays.
+- **A wait that names a date stays quiet until that day.** `Status: waiting on the release (7 January)` turned to "needs you" after two hours. Dates up to 60 days ahead count.
+
 ## [3.14.2] - 2026-12-30
 
 For sessions without `Status:` lines. Nothing changes for the ones that write them.

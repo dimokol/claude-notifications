@@ -2,7 +2,7 @@
 
 > Project: **Claude Notifications** — VS Code extension (publisher `dimokol`, id `dimokol.claude-notifications`).
 > Repo folder on disk: `claude-notifications` (renamed from `claude-terminal-focus` on 2026-12-06).
-> Current version: **3.14.2**.
+> Current version: **3.15.0**.
 > User: solo maintainer, dev machine is macOS, target users are Claude Code users on macOS / Windows / Linux.
 
 This file is the entry point for any Claude / AI coding agent working in this repo. Read it before touching code or doing release work.
@@ -38,6 +38,7 @@ repo root
 │   ├── mac-code-cli.js       # Resolve the current macOS editor's CLI and persist per-workspace host metadata for banner clicks.
 │   ├── claude-pid.js         # Which process in the hook's ancestor chain is Claude: by this session's marker, then by name. A dead session's marker can carry the number of the hook's own shell.
 │   ├── mac-host-app.js       # Which .app hosts the session (from the PID chain); non-editor hosts get an `open -a` banner click instead of the workspace.
+│   ├── same-question.js      # The user answers a question that another open tab waits with too: tells the session he answered which tab that is. Sends nothing itself. Off switch: `same-question-off` next to the state files.
 │   ├── settled-while-working.js # Takes the mark off a working tab once its session writes "Settled:".
 │   ├── close-check.js        # After a close phrase: did the session leave edits, commits, worktrees or PRs open?
 │   ├── attention-log.js      # Appends a line to ~/.claude-shared/session-attention/log.jsonl per tab-mark change (2 MB rotation), only for sessions that write status lines. Audit: scripts/attention-audit.js.
