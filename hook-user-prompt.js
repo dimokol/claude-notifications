@@ -99,7 +99,7 @@ const { isComplaint, saveCase } = require('./lib/mark-case');
   }
   if (remind) {
     const additionalContext = `This tab is marked "needs you", because the user hasn't answered: ${open.slice(-5).map(q => `"${q || 'your earlier question'}"`).join(', ')}${open.length > 5 ? ` and ${open.length - 5} older` : ''}. ` +
-      'The mark stays until they do, also while you go on without the answer. If it was answered somewhere else, or no longer matters, write "Settled: <the question>" ' +
+      'The mark stays until they do, also while you go on without the answer. If it was answered somewhere else, was put off for later, or no longer matters, write "Settled: <the question>" ' +
       'on a line of its own as soon as you know, before you go on with the work. Once is enough.' +
       (open.length > 1 ? ' The line counts for all of them. If one of them is still open, keep the line for the end of your turn, ask that one again there, and end with "Status: needs you: <what>".' : '');
     tell(additionalContext);

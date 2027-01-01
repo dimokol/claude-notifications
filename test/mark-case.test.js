@@ -78,7 +78,8 @@ test('complaints about a mark are recognised', () => {
     'another example of a wrong mark, this session had the ! instead of x',
     'why didn\'t this session get an x mark??',
     'why is this tab both done and also having questions I can jump to?',
-    'I took the photo, why needs me?'
+    'I took the photo, why needs me?',
+    `why is there here a needs you? I don't see anything needing me!!\n\n${'And a long brief. '.repeat(200)}`
   ]) assert.ok(isComplaint(said), said);
 });
 

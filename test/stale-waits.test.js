@@ -33,6 +33,13 @@ test('a wait that names a date stays quiet until that day', () => {
   for (const text of ['the release', 'an answer to the 3 December mail', 'the 29 December build', 'the 1 June event', 'question 5 may need Lee', '31 February', 'v2.0']) assert.equal(until(text), 'two hours', text);
 });
 
+test('what he put off for later comes back after a day, not after two hours', () => {
+  const hours = (text) => (Date.parse(staleAt(T, text)) - T) / 3600e3;
+  assert.equal(hours('the charger, which you plug in later'), 24);
+  assert.equal(hours('the charger'), 2);
+  assert.ok(hours('the release on 7 January, its notes later') > 24, 'a date still wins');
+});
+
 test('a wait something can end, a closed session and any other state stay as they are', async () => {
   wait('w-2', { reason: 'background' });
   wait('w-3', { staleAt: staleAt(T) });
@@ -111,5 +118,6 @@ test('it still turns to needs-you when the named session closed, or none is name
   wait('w-9', { staleAt: staleAt(T), detail: PIXEL });
   wait('w-10', { staleAt: staleAt(T), detail: "Lily's review" });
   assert.deepEqual((await sweep(T + STALE_MS)).sort(), ['w-10', 'w-9']);
-  assert.match(readAttentionState('w-10').detail, /nothing can wake it/);
+  // It says what he can do: "nothing can wake it" alone left him asking why (2027-01-01).
+  assert.equal(readAttentionState('w-10').detail, 'still waiting on Lily\'s review, nothing can wake it, write "check" here');
 });

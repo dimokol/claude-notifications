@@ -117,6 +117,25 @@ test('a session that never wrote a line keeps the waits that need no wording', (
   assert.equal(mark('Should I push?', [], task), 'needs-you/undeclared');
 });
 
+test('a question it only announces is not a question yet', () => {
+  // 7ad36503, 2026-12-31 17:16 and 22:42, and 7a022d14, 2026-12-25: asked later, or by another tab.
+  for (const m of [
+    "You'll see the sample before anything goes on the whole track. Then I'll ask you just one thing: is this the quality you want everywhere?",
+    "Then I'll ask you one thing: is this the quality you want all round the track?",
+    'This session is nearly full, so a fresh tab goes on. It will ask you the one open question again: should each wheel lean as computed, and is v1.2 fine? I recommend yes.'
+  ]) {
+    assert.equal(mark(`${m}\n\nStatus: waiting on the sample, nothing for you to do right now`), 'waiting/said', m);
+    assert.equal(mark(`${m}\n\nStatus: done`), 'done/declared', m);
+  }
+  // Asked now, whatever it says about later.
+  for (const m of [
+    'Is this the quality you want everywhere?',
+    "I'll ask you about the kerbs later. Is this the quality you want everywhere?",
+    "Then I'll ask you one thing: is the colour right? And may I delete the old samples?",
+    "**One question for you:** may I push the three commits? I'd say yes. I'll ask you about the rest when the suite has passed."
+  ]) assert.equal(mark(`${m}\n\nStatus: waiting on the sample`), 'needs-you/raised', m);
+});
+
 test('"done" under a question is raised', () => {
   for (const m of ['Built.\n\nShould I push?', '\u2753 **Q1** - Which one?\n\u27a1\ufe0f A\n\nThe build runs.', 'Ship it? I recommend yes.\n\nThe build runs.']) {
     assert.equal(mark(`${m}\n\nStatus: done`), 'needs-you/raised', m);

@@ -1337,6 +1337,7 @@ var require_declared_status = __commonJS({
     var LABELLED = /^[^.?!]*\b((for|from) you|still open|one (more )?question|your (pick|call|choice))\b/i;
     var ANSWERED = /\?[\s*_)]*(yes|no|not)\b/i;
     var IN_ANOTHER_TAB = /^[^?]*\bin (?!this\b)[^?:]*\btab\b|\banswer in (?!this\b)[^.?]*\btab\b/i;
+    var ANNOUNCED = /(^|[.!?][*_)"'`\u201d]*\s+)(?:[^.?!]|\.(?=\S))*\b(?:I['\u2019]ll|will) (?:\w+ )?ask you\b(?:[^.?!]|\.(?=\S))*\?/gi;
     var ERRAND = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\bopen on your side\b|\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b/i;
     function parseStatus(msg, declares = false) {
       const all = typeof msg === "string" ? msg.trimEnd() : "";
@@ -1391,7 +1392,8 @@ var require_declared_status = __commonJS({
       const text = withoutCode(body);
       const lastParagraph = text.split(/\n\s*\n/).pop();
       const here = (l) => !declared || !IN_ANOTHER_TAB.test(l) || /\bhere\b/i.test(l);
-      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(unquoted(l)) && here(l)) || lines(text).find((l) => QUESTION_MARKER.test(unquoted(l)) && here(l)) || lines(text).find((l) => declared ? asksHim(unquoted(l)) && here(l) : ERRAND.test(l)) || "";
+      const said = (l) => declared ? unquoted(l).replace(ANNOUNCED, "$1") : unquoted(l);
+      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(said(l)) && here(l)) || lines(text).find((l) => QUESTION_MARKER.test(said(l)) && here(l)) || lines(text).find((l) => declared ? asksHim(said(l)) && here(l) : ERRAND.test(l)) || "";
     }
     function asksHim(line) {
       return ASKS.test(line) && (NUMBERED.test(line) || LABELLED.test(line)) && !ANSWERED.test(line);
@@ -2085,6 +2087,7 @@ var require_stale_waits = __commonJS({
     var { logTransition: logTransition2 } = require_attention_log();
     var { openPeersIn: openPeersIn2, alive } = require_peer_status();
     var STALE_MS = 2 * 60 * 60 * 1e3;
+    var DAY_MS = 24 * 60 * 60 * 1e3;
     var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     var MONTH = `(${MONTHS.join("|")})[a-z]*`;
     var DATE = new RegExp(`\\b(\\d{4})-(\\d\\d)-(\\d\\d)\\b|\\b(\\d{1,2})(?:st|nd|rd|th)? ${MONTH}\\b|\\b${MONTH} (\\d{1,2})(?:st|nd|rd|th)?\\b`, "g");
@@ -2098,13 +2101,14 @@ var require_stale_waits = __commonJS({
         for (const year of y ? [Number(y)] : [today.getFullYear(), today.getFullYear() + 1]) {
           const day = new Date(year, month, dayOfMonth);
           const at = day.getTime();
-          if (day.getMonth() === month && at > now && at < now + MAX_DAYS * 24 * 60 * 60 * 1e3) last = Math.max(last, at);
+          if (day.getMonth() === month && at > now && at < now + MAX_DAYS * DAY_MS) last = Math.max(last, at);
         }
       }
       return last;
     }
     function staleAt2(now, text) {
-      return new Date(Math.max(now + STALE_MS, namedDay(text, now))).toISOString();
+      const limit = /\blater\b/i.test(text || "") ? DAY_MS : STALE_MS;
+      return new Date(Math.max(now + limit, namedDay(text, now))).toISOString();
     }
     async function sweepStaleWaits({ now = Date.now(), isAlive = alive, openPeers = openPeersIn2 } = {}) {
       const raised = [];
@@ -2129,7 +2133,7 @@ var require_stale_waits = __commonJS({
           if (!s.unansweredSince) note({ unansweredSince: new Date(now).toISOString() });
           if (!(Date.parse(s.unansweredSince) + STALE_MS <= now)) continue;
         }
-        const why = !answered ? "and agent-chat didn't answer whether that session is still open" : peers.length > 0 ? `${peers.join(" and ")} closed` : "nothing can wake it";
+        const why = !answered ? "and agent-chat didn't answer whether that session is still open" : peers.length > 0 ? `${peers.join(" and ")} closed` : 'nothing can wake it, write "check" here';
         const next = { state: "needs-you", reason: "stale", detail: `still waiting on ${s.detail || "something"}`.slice(0, 118 - why.length) + `, ${why}` };
         const res = writeAttentionState2(s.sessionId, next, { now });
         if (!res.written) continue;

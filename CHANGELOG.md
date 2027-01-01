@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.16.3] - 2027-01-01
+
+For sessions that end their replies with a `Status:` line.
+
+### Changed
+- **What you put off no longer keeps the tab marked.** The hook's reminder now tells the session that `Settled: <question>` also fits a question you put off for later. When nothing else can wake the tab, a wait that says "later" comes back after a day, not after two hours.
+- **The mark for a forgotten wait says what you can do.** After "nothing can wake it" it adds: write "check" here.
+
+### Fixed
+- **A question the session only announces no longer marks the tab.** "Then I'll ask you one thing: is this the quality you want?" counted as an open question, although it was still to come.
+- **A complaint at the start of a long message is saved too.** A message over 2,500 characters was never read as a complaint about a mark. Now its first 200 characters are.
+
 ## [3.16.2] - 2027-01-01
 
 For sessions that end their replies with a `Status:` line.
