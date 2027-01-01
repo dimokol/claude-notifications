@@ -71,16 +71,42 @@ const ranBash = (command, cwd, ago = 30000, took = 60000) => {
 };
 const HOUR = 3600e3;
 
-test('a worktree made while its command ran is open, also when a variable names it', async () => {
+test('a worktree with work in it is open, also when a variable names it', async () => {
   const dir = repo();
+  const wt = path.join(dir, '../proj-fix');
   g(dir, 'worktree', 'add', '-q', '../proj-fix', '-b', 'fix');
-  const left = { on: 'him', detail: 'worktree proj-fix still there' };
+  fs.writeFileSync(path.join(wt, 'b.txt'), '1');
+  const left = { on: 'him', detail: 'worktree proj-fix has 1 uncommitted file' };
   const mine = edit(path.join(dir, 'a.txt'));
   assert.deepEqual(await leftOpen(transcript(mine, ...ranBash('git worktree add ../proj-fix -b fix', dir)), noGh), left);
   assert.deepEqual(await leftOpen(transcript(mine, ...ranBash('git worktree add "$W" -b fix', dir)), noGh), left);
   assert.deepEqual(await leftOpen(transcript(mine, ranBash('git worktree add ../proj-fix', dir)[0]), noGh), left, 'a command without a result yet');
+  // Named once when the session edited the file itself.
+  assert.deepEqual(await leftOpen(transcript(edit(path.join(wt, 'b.txt')), ...ranBash('git worktree add ../proj-fix -b fix', dir)), noGh),
+    { on: 'him', detail: '1 uncommitted file in proj-fix' });
+  g(wt, 'add', '.'); g(wt, 'commit', '-qm', 'b');
+  assert.deepEqual(await leftOpen(transcript(mine, ...ranBash('git worktree add ../proj-fix -b fix', dir)), noGh), { on: 'him', detail: 'worktree proj-fix has 1 unpushed commit' });
+  assert.deepEqual(await leftOpen(transcript(mine, bash('git commit -m b', wt), ...ranBash('git worktree add ../proj-fix -b fix', dir)), noGh),
+    { on: 'him', detail: '1 unpushed commit in proj-fix' });
   g(dir, 'worktree', 'remove', '../proj-fix');
   assert.equal(await leftOpen(transcript(mine, ...ranBash('git worktree add ../proj-fix -b fix', dir)), noGh), null);
+});
+
+test('a worktree with nothing to lose is not open', async () => {
+  // 04796999, 2026-12-31: "Reply ok and I'll close this session", with its worktree still there
+  // to remove after that ok. All of it was pushed, and the tab was marked "needs you".
+  const dir = repo();
+  const wt = path.join(dir, '../proj-fix');
+  g(dir, 'worktree', 'add', '-q', '../proj-fix', '-b', 'fix');
+  const t = () => transcript(edit(path.join(wt, 'a.txt')), bash('git commit -m y', wt), ...ranBash('git worktree add ../proj-fix -b fix', dir));
+  assert.equal(await leftOpen(t(), noGh), null, 'nothing done in it');
+  fs.writeFileSync(path.join(wt, 'a.txt'), '2'); g(wt, 'commit', '-qam', 'y'); g(wt, 'push', '-qu', 'origin', 'fix');
+  assert.equal(await leftOpen(t(), noGh), null, 'pushed');
+  // Without a remote: what the main checkout has too isn't lost.
+  g(dir, 'merge', '-q', 'fix'); g(dir, 'remote', 'remove', 'origin');
+  assert.equal(await leftOpen(t(), noGh), null, 'merged, no remote');
+  fs.writeFileSync(path.join(wt, 'a.txt'), '3'); g(wt, 'commit', '-qam', 'z');
+  assert.deepEqual(await leftOpen(t(), noGh), { on: 'him', detail: 'worktree proj-fix has 1 unmerged commit' });
 });
 
 test('a worktree another session made is not its own, whatever its commands mention', async () => {

@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.16.2] - 2027-01-01
+
+For sessions that end their replies with a `Status:` line.
+
+### Fixed
+- **A finished session with a clean worktree keeps its done mark.** A session that offers to close and removes its worktree after your ok was marked "needs you" for that worktree. A worktree now counts only when it holds uncommitted files, or commits that neither a remote nor the main checkout has. The detail says what is in it, for example "worktree fix-menu has 2 unpushed commits".
+
 ## [3.16.1] - 2026-12-30
 
 For sessions that end their replies with a `Status:` line.

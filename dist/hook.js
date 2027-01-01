@@ -2268,6 +2268,9 @@ var require_close_check = __commonJS({
       const did = await collect(transcriptPath, since);
       const mine = [];
       const others = [];
+      const reported = /* @__PURE__ */ new Set();
+      const count = (out) => out ? out.split("\n").filter(Boolean).length : 0;
+      const hasRemote = async (dir) => !!(await runGit(["-C", dir, "remote"]) || "").trim();
       const byRepo = /* @__PURE__ */ new Map();
       for (const f of did.files) {
         const root = await repoOf(path2.dirname(f), runGit);
@@ -2279,8 +2282,10 @@ var require_close_check = __commonJS({
         const inside = files.filter((f) => f.startsWith(root + path2.sep) && fs2.existsSync(f));
         if (inside.length === 0) continue;
         const out = await runGit(["-C", root, "status", "--porcelain", "--untracked-files=all", "--", ...inside]);
-        const n = out ? out.split("\n").filter(Boolean).length : 0;
-        if (n > 0) mine.push(`${n} uncommitted file${n > 1 ? "s" : ""} in ${path2.basename(root)}`);
+        const n = count(out);
+        if (n === 0) continue;
+        mine.push(`${n} uncommitted file${n > 1 ? "s" : ""} in ${path2.basename(root)}`);
+        reported.add(root);
       }
       const committed = /* @__PURE__ */ new Set();
       for (const d of did.commitDirs) {
@@ -2288,23 +2293,32 @@ var require_close_check = __commonJS({
         if (root) committed.add(root);
       }
       for (const root of committed) {
-        const remotes = await runGit(["-C", root, "remote"]);
-        if (!remotes || !remotes.trim()) continue;
+        if (!await hasRemote(root)) continue;
         const out = await runGit(["-C", root, "log", "--format=%h", ...did.startedAt ? [`--since=${did.startedAt}`] : [], "HEAD", "--not", "--remotes"]);
-        const n = out ? out.split("\n").filter(Boolean).length : 0;
-        if (n > 0) mine.push(`${n} unpushed commit${n > 1 ? "s" : ""} in ${path2.basename(root)}`);
+        const n = count(out);
+        if (n === 0) continue;
+        mine.push(`${n} unpushed commit${n > 1 ? "s" : ""} in ${path2.basename(root)}`);
+        reported.add(root);
       }
       if (did.worktreeRuns.size > 0) {
-        const seen = /* @__PURE__ */ new Set();
+        const seen = new Set(reported);
         const runs = [...did.worktreeRuns.values()];
         for (const root of /* @__PURE__ */ new Set([...byRepo.keys(), ...committed])) {
           const out = await runGit(["-C", root, "worktree", "list", "--porcelain"]);
-          const paths = (out || "").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9));
-          for (const p of paths.slice(1)) {
-            if (seen.has(p)) continue;
-            seen.add(p);
+          const [main, ...linked] = (out || "").split(/\n\n/);
+          for (const entry of linked) {
+            const p = (/^worktree (.*)$/m.exec(entry) || [])[1];
+            if (!p || seen.has(real(p))) continue;
+            seen.add(real(p));
             const madeAt = worktreeMadeAt(p);
-            if (runs.some((r) => r.from <= madeAt && madeAt <= r.to + LATE_MS)) mine.push(`worktree ${path2.basename(p)} still there`);
+            if (!runs.some((r) => r.from <= madeAt && madeAt <= r.to + LATE_MS)) continue;
+            const files = count(await runGit(["-C", p, "status", "--porcelain"]));
+            const mainHead = /^HEAD (\w+)$/m.exec(main);
+            const commits = count(await runGit(["-C", p, "log", "--format=%h", "HEAD", "--not", "--remotes", ...mainHead ? [mainHead[1]] : []]));
+            const has = [];
+            if (files > 0) has.push(`${files} uncommitted file${files > 1 ? "s" : ""}`);
+            if (commits > 0) has.push(`${commits} ${await hasRemote(p) ? "unpushed" : "unmerged"} commit${commits > 1 ? "s" : ""}`);
+            if (has.length > 0) mine.push(`worktree ${path2.basename(p)} has ${has.join(" and ")}`);
           }
         }
       }
