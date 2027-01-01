@@ -522,6 +522,7 @@ var require_declared_status = __commonJS({
     var LABELLED = /^[^.?!]*\b((for|from) you|still open|one (more )?question|your (pick|call|choice))\b/i;
     var ANSWERED = /\?[\s*_)]*(yes|no|not)\b/i;
     var IN_ANOTHER_TAB = /^[^?]*\bin (?!this\b)[^?:]*\btab\b|\banswer in (?!this\b)[^.?]*\btab\b/i;
+    var ANNOUNCED = /(^|[.!?][*_)"'`\u201d]*\s+)(?:[^.?!]|\.(?=\S))*\b(?:I['\u2019]ll|will) (?:\w+ )?ask you\b(?:[^.?!]|\.(?=\S))*\?/gi;
     var ERRAND = /\bstill (with|on|for) you\b|\bwait(s|ing)? (for|on) you\b|\bopen on your side\b|\b(one|two|three|four|five|\d+) things? (still )?(for|from) you\b|\bneeds? your (go|ok|answer|decision)\b/i;
     function parseStatus(msg, declares = false) {
       const all = typeof msg === "string" ? msg.trimEnd() : "";
@@ -576,7 +577,8 @@ var require_declared_status = __commonJS({
       const text = withoutCode(body);
       const lastParagraph = text.split(/\n\s*\n/).pop();
       const here = (l) => !declared || !IN_ANOTHER_TAB.test(l) || /\bhere\b/i.test(l);
-      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(unquoted(l)) && here(l)) || lines(text).find((l) => QUESTION_MARKER.test(unquoted(l)) && here(l)) || lines(text).find((l) => declared ? asksHim(unquoted(l)) && here(l) : ERRAND.test(l)) || "";
+      const said = (l) => declared ? unquoted(l).replace(ANNOUNCED, "$1") : unquoted(l);
+      return lines(lastParagraph).find((l) => ENDS_WITH_QUESTION.test(said(l)) && here(l)) || lines(text).find((l) => QUESTION_MARKER.test(said(l)) && here(l)) || lines(text).find((l) => declared ? asksHim(said(l)) && here(l) : ERRAND.test(l)) || "";
     }
     function asksHim(line) {
       return ASKS.test(line) && (NUMBERED.test(line) || LABELLED.test(line)) && !ANSWERED.test(line);
@@ -1130,12 +1132,14 @@ var require_mark_case = __commonJS({
     var DOUBTED = /\bwhy\b|\bstill\b|\bwrong(ly)?\b|\bshould(n.?t| not)\b|\bagain\b|\bmarked\b|\binstead\b|\bsays\b|\bmiss\b|\bfix (this|it)\b|\bdid we\b/gi;
     var NEAR = 120;
     var MAX_SAID = 2500;
+    var START = 200;
     var FROM_REPLY = /* @__PURE__ */ new Set(["stop", "raised", "undeclared", "declared", "background", "peer", "said"]);
     function getCasesDir() {
       return path2.join(getAttentionDir(), "cases");
     }
     function isComplaint2(text) {
-      if (typeof text !== "string" || text.length > MAX_SAID) return false;
+      if (typeof text !== "string") return false;
+      if (text.length > MAX_SAID) return isComplaint2(text.slice(0, START));
       const doubts = [...text.matchAll(DOUBTED)].map((m) => m.index);
       return [...text.matchAll(NAMED)].some((m) => doubts.some((at) => Math.abs(at - m.index) <= NEAR));
     }
@@ -1298,7 +1302,7 @@ var { isComplaint, saveCase } = require_mark_case();
     tell(sharedNote(found, chatNameOf(found.id)));
   }
   if (remind) {
-    const additionalContext = `This tab is marked "needs you", because the user hasn't answered: ${open.slice(-5).map((q) => `"${q || "your earlier question"}"`).join(", ")}${open.length > 5 ? ` and ${open.length - 5} older` : ""}. The mark stays until they do, also while you go on without the answer. If it was answered somewhere else, or no longer matters, write "Settled: <the question>" on a line of its own as soon as you know, before you go on with the work. Once is enough.` + (open.length > 1 ? ' The line counts for all of them. If one of them is still open, keep the line for the end of your turn, ask that one again there, and end with "Status: needs you: <what>".' : "");
+    const additionalContext = `This tab is marked "needs you", because the user hasn't answered: ${open.slice(-5).map((q) => `"${q || "your earlier question"}"`).join(", ")}${open.length > 5 ? ` and ${open.length - 5} older` : ""}. The mark stays until they do, also while you go on without the answer. If it was answered somewhere else, was put off for later, or no longer matters, write "Settled: <the question>" on a line of its own as soon as you know, before you go on with the work. Once is enough.` + (open.length > 1 ? ' The line counts for all of them. If one of them is still open, keep the line for the end of your turn, ask that one again there, and end with "Status: needs you: <what>".' : "");
     tell(additionalContext);
   }
 })();
